@@ -284,8 +284,9 @@ dependencies = [
 
 [[package]]
 name = "citykit"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
+ "ck-menyoo",
  "ck-mods",
  "ck-profiles",
  "ck-runtimes",
@@ -299,6 +300,15 @@ dependencies = [
  "ureq",
  "windows",
  "winres",
+ "zip",
+]
+
+[[package]]
+name = "ck-menyoo"
+version = "1.0.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

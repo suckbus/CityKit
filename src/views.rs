@@ -372,9 +372,11 @@ fn draw_sidebar(ctx: &egui::Context, app: &mut CityKitApp, p: &Palette) {
                         ui.spacing_mut().item_spacing.x = 6.0;
                         icon_widget(ui, app.tex_for(&cur_id), &cur_id, &cur_name, p, 22.0);
                         let mut chosen: Option<String> = None;
-                        egui::ComboBox::from_id_salt("sidebar-inst-combo")
-                            .width((ui.available_width() - 4.0).max(90.0))
-                            .selected_text(RichText::new(&cur_name).size(12.0).strong().color(p.text))
+                        let combo_w = (ui.available_width() - 2.0).max(80.0);
+                        let combo_resp = egui::ComboBox::from_id_salt("sidebar-inst-combo")
+                            .width(combo_w)
+                            .wrap_mode(egui::TextWrapMode::Truncate)
+                            .selected_text(RichText::new(&cur_name).size(11.5).strong().color(p.text))
                             .show_ui(ui, |ui| {
                                 for inst in &app.instances {
                                     let dot = if inst.installed { "● " } else { "○ " };
@@ -383,6 +385,7 @@ fn draw_sidebar(ctx: &egui::Context, app: &mut CityKitApp, p: &Palette) {
                                     }
                                 }
                             });
+                        combo_resp.response.on_hover_text(&cur_name);
                         if let Some(id) = chosen { app.select_instance(&id); }
                     });
                     ui.add_space(4.0);

@@ -23,6 +23,12 @@ pub struct AppSettings {
     pub allow_desktop_launch: bool,
     #[serde(default)]
     pub last_patch_notes_version: String,
+    #[serde(default)]
+    pub mod_custom_targets: Vec<String>,
+    #[serde(default)]
+    pub kero_pkg_source: String,
+    #[serde(default)]
+    pub menyoo_pkg_source: String,
 }
 
 impl Default for AppSettings {
@@ -39,6 +45,9 @@ impl Default for AppSettings {
             instance_order: Vec::new(),
             allow_desktop_launch: false,
             last_patch_notes_version: String::new(),
+            mod_custom_targets: Vec::new(),
+            kero_pkg_source: String::new(),
+            menyoo_pkg_source: String::new(),
         }
     }
 }

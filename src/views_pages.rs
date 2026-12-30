@@ -1,4 +1,4 @@
-﻿use crate::actions;
+use crate::actions;
 use crate::app::{fmt_size, kero_loader_rel, CityKitApp, Page};
 use crate::theme::{mix, Palette, ThemeKind};
 use crate::views::switch_toggle;
@@ -745,117 +745,7 @@ fn page_updates(app: &mut CityKitApp, ui: &mut Ui) {
 
 // ===================== Mods =====================
 fn page_mods(app: &mut CityKitApp, ui: &mut Ui) {
-    let p = app.pal();
-    let pid = app.cur().profile_id.clone();
-    let pname = app.cur().name.clone();
-    let root = app.cur().install_dir.clone();
-    let ck = app.cur_cache_key();
-    if !app.mod_rows.contains_key(&ck) && !root.as_os_str().is_empty() {
-        app.refresh_mod_cache(&pid, &root);
-    }
-    let presence = app.ensure_mod_presence(&pid, &root);
-
-    page_header(ui, "修改器", "整合 Kerosene 中文规则安装与 Menyoo DX12 可视化安装。Kerosene 布局、包系与默认按键均来自官方 install.bat / INSTALL.txt 核实。", &p);
-
-    let loader_hint = match kero_loader_rel(&pid) {
-        Some(rel) => format!("当前实例 {pname} 的 Kerosene 加载器位于 {rel}（官方脚本确认）"),
-        None => format!("当前实例 {pname} 按官方脚本不放置 xinput1_4.dll 加载器（使用自带加载器或读取 mods 目录）"),
-    };
-    widgets::soft_banner(ui, "入口加载器按启动器精确布局，不再一刀切 bin\\xinput1_4.dll", &loader_hint, &p, p.info, p.info_soft);
-    ui.add_space(10.0);
-
-    let variant = ck_mods::resolve_variant_for_profile(&pid);
-    let hotkey = ck_mods::default_hotkey_for_profile(&pid);
-    let zip_hint = match variant.as_str() {
-        "victory-darner" => "Kerosene-{ver}-victory-darner.zip",
-        "any-bogdy" => "两包任选（默认 larp 包）",
-        _ => "Kerosene-{ver}-larp.zip",
-    };
-    let mut open_kero = false;
-    let mut refresh_mods = false;
-    let mut open_kero_uninst = false;
-    let mut open_menyoo_uninst = false;
-
-    widgets::full_card(&p, ui, |ui| {
-        ui.horizontal(|ui| {
-            ui.label(RichText::new("Kerosene 安装与中文集成").size(14.0).strong().color(p.text));
-            widgets::pill(ui, &format!("包系 {variant}"), p.accent, p.accent_soft);
-            widgets::pill(ui, &format!("官方默认菜单键 {hotkey}"), p.info, p.info_soft);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if widgets::primary_button(ui, "打开 Kerosene 中文安装向导", &p, true).clicked() { open_kero = true; }
-                ui.add_space(4.0);
-                if widgets::danger_outline_button(ui, "卸载 Kerosene", &p, true).clicked() { open_kero_uninst = true; }
-            });
-        });
-        ui.add_space(6.0);
-        ui.label(RichText::new(format!("适用包：{zip_hint}。简体中文：官方包内自带 mods\\Kerosene\\locales\\zh-CN.ini，官方切换方式为游戏内菜单 Settings > Language 选简体中文后重载/重启（语言持久化为 settings.ini 中 language=zh-CN）。")).size(11.5).color(p.sub));
-    });
-    ui.add_space(10.0);
-
-    // Menyoo card
-    let mut menyoo_dry: Option<(String, String)> = None;
-    let mut menyoo_open: Option<PathBuf> = None;
-    widgets::full_card(&p, ui, |ui| {
-        ui.horizontal(|ui| {
-            ui.label(RichText::new("Menyoo DX12 可视化安装（整合规划）").size(14.0).strong().color(p.text));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if widgets::secondary_button(ui, "重新检测", &p, true).clicked() { refresh_mods = true; }
-                if widgets::danger_outline_button(ui, "卸载 Menyoo", &p, true).clicked() { open_menyoo_uninst = true; }
-            });
-        });
-        ui.add_space(6.0);
-        let cands = app.menyoo_cands.get(&ck);
-        if let Some(cands) = cands.filter(|v| !v.is_empty()) {
-            for c in cands {
-                ui.horizontal(|ui| {
-                    ui.vertical(|ui| {
-                        ui.set_min_width((ui.available_width() - 230.0).max(300.0));
-                        ui.label(RichText::new(&c.summary).size(12.0).color(p.text));
-                        ui.add(egui::Label::new(RichText::new(c.root.display().to_string()).size(11.0).color(p.t3)).truncate());
-                    });
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if widgets::secondary_button(ui, "导出安装预演", &p, true).clicked() {
-                            menyoo_dry = Some((c.root.display().to_string(), c.summary.clone()));
-                        }
-                        if widgets::ghost_button(ui, "查看目录", &p).clicked() { menyoo_open = Some(c.root.clone()); }
-                    });
-                });
-                ui.add_space(6.0);
-            }
-        } else {
-            ui.label(RichText::new("当前实例安装目录下暂未检测到 Menyoo DX12 文件或 menyooStuff 目录。").size(12.0).color(p.sub));
-            if widgets::secondary_button(ui, "导出 Menyoo 安装预检说明", &p, true).clicked() {
-                menyoo_dry = Some((pname.clone(), format!("目标根目录 {}", root.display())));
-            }
-        }
-    });
-    if open_kero { app.open_kero_wizard(); }
-    if refresh_mods {
-        app.refresh_mod_cache(&pid, &root);
-        app.toast("入口与组件状态已重新检测", p.info);
-    }
-    if let Some(d) = menyoo_open { let _ = actions::open_dir(&d); }
-    if let Some((n, s)) = menyoo_dry { app.open_menyoo_dir_dryrun(&n, &s); }
-    if open_kero_uninst { app.open_mod_uninstall(crate::mod_uninstall::ModUninstallKind::Kerosene); }
-    if open_menyoo_uninst { app.open_mod_uninstall(crate::mod_uninstall::ModUninstallKind::MenyooDx12); }
-
-    ui.add_space(10.0);
-    widgets::full_card(&p, ui, |ui| {
-        ui.set_min_width(ui.available_width());
-        card_subtitle(ui, "入口与组件占用快照（已缓存，翻页/悬停不再反复读盘）", None, &p);
-        if let Some(rows) = app.mod_rows.get(&ck) {
-            for r in rows {
-                ui.horizontal(|ui| {
-                    ui.set_min_width(ui.available_width());
-                    ui.add_sized([170.0, 24.0], egui::Label::new(RichText::new(&r.name).size(12.0).strong().color(p.text)).truncate());
-                    if r.exists { widgets::pill(ui, "已存在", p.ok, p.ok_soft); } else { widgets::pill(ui, "未占用", p.t3, p.card2); }
-                    ui.add_sized([260.0, 24.0], egui::Label::new(RichText::new(&r.rel).size(11.5).color(p.t3)).truncate());
-                    ui.label(RichText::new(if r.version != "-" { format!("v{}", r.version) } else { r.role.clone() }).size(11.0).color(p.sub));
-                });
-                ui.add_space(4.0);
-            }
-        }
-    });
+    crate::mod_center_ui::draw_mods_page(app, ui);
 }
 
 // ===================== Uninstall =====================
@@ -1328,6 +1218,7 @@ pub fn draw_modals(ctx: &egui::Context, app: &mut CityKitApp) {
     draw_rt_install_modal(ctx, app);
     draw_uninstall_modal(ctx, app);
     draw_kero_modal(ctx, app);
+    crate::mod_center_ui::draw_mod_center_modals(ctx, app);
 }
 
 fn draw_rt_install_modal(ctx: &egui::Context, app: &mut CityKitApp) {

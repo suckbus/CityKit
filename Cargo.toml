@@ -4,12 +4,13 @@ members = [
     "crates/ck-profiles",
     "crates/ck-runtimes",
     "crates/ck-uninstall",
+    "crates/ck-menyoo",
     "crates/ck-mods",
 ]
 
 [package]
 name = "citykit"
-version = "1.0.0"
+version = "1.1.0"
 edition = "2021"
 authors = ["DDBirds"]
 description = "CityKit: Windows native launcher toolbox with runtime mirror acceleration, portable isolation, release notices and dry-run cleanup"
@@ -28,8 +29,10 @@ ck-profiles = { path = "crates/ck-profiles" }
 ck-runtimes = { path = "crates/ck-runtimes" }
 ck-uninstall = { path = "crates/ck-uninstall" }
 ck-mods = { path = "crates/ck-mods" }
+ck-menyoo = { path = "crates/ck-menyoo" }
 eframe = { version = "0.31", default-features = false, features = ["default_fonts", "glow"] }
 egui = "0.31"
+zip = { version = "2", default-features = false, features = ["deflate"] }
 image = { version = "0.25", default-features = false, features = ["png", "ico"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

@@ -3,9 +3,13 @@
 mod actions;
 mod app;
 mod icons;
+mod kerosene_official;
 mod isolation;
 mod isolation_ui;
 mod models;
+mod mod_center;
+mod mod_center_ui;
+mod mod_sources;
 mod patch_notes;
 mod sponsor;
 mod mod_uninstall;

@@ -1,6 +1,0 @@
-# GitHub 仓库页「Sponsor」爱心按钮配置（推送到默认分支后自动生效）
-# 使用 custom 自定义链接，无需开通 GitHub Sponsors；不支持暴露个人实名收款账户。
-# 如果你有爱发电或已开通 GitHub Sponsors，可在下方追加或替换链接（custom 最多支持 4 个 URL）。
-# 对应平台字段示例：afdian 属于 custom 链接；若后续开通了 GitHub Sponsors 可改为 github: suckbus。
-custom:
-  - "https://space.bilibili.com/192426856"

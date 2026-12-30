@@ -240,6 +240,7 @@ pub struct CityKitApp {
     pub demo_tq_modal_pending: bool,
     pub demo_select_pending: Option<String>,
     pub demo_kero_pending: bool,
+    pub mod_center: crate::mod_center::ModCenter,
 }
 
 impl CityKitApp {
@@ -409,6 +410,7 @@ impl CityKitApp {
             demo_tq_modal_pending: std::env::args().any(|x| x == "--demo-tequila-modal"),
             demo_select_pending: select_arg_from_cli(),
             demo_kero_pending: std::env::args().any(|x| x == "--kero-wizard"),
+            mod_center: crate::mod_center::ModCenter::new(),
         };
         // Auto-show Patch Notes once per CityKit version (skipped for scripted QA launches with --page / --demo).
         {
@@ -1476,6 +1478,11 @@ fn count_files_shallow(dir: &Path) -> usize {
 
 
 impl eframe::App for CityKitApp {
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        let c = self.pal().bg;
+        [c.r() as f32 / 255.0, c.g() as f32 / 255.0, c.b() as f32 / 255.0, 1.0]
+    }
+
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         if self.demo_iso_modal_pending {
             if self.instances.iter().any(|i| i.profile_id == "vodka-continued" && i.installed && !i.install_dir.as_os_str().is_empty()) {
@@ -1497,6 +1504,7 @@ impl eframe::App for CityKitApp {
         }
         self.handle_shortcuts(ctx);
         self.update_messages();
+        self.poll_mod_center();
         if self.demo_kero_pending && !self.scanning && !self.cur().install_dir.as_os_str().is_empty() {
             self.demo_kero_pending = false;
             self.open_kero_wizard();

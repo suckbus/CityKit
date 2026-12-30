@@ -13,41 +13,41 @@ pub(crate) struct NoteGroup {
     pub items: &'static [NoteItem],
 }
 
-pub(crate) const NOTE_VERSION: &str = "v1.0.0";
+pub(crate) const NOTE_VERSION: &str = "v1.1.0";
 pub(crate) const NOTE_DATE: &str = "2026-12-30";
-pub(crate) const NOTE_HEADLINE: &str = "首个正式版：多启动器运行库加速、便携共存隔离与实用工具集";
+pub(crate) const NOTE_HEADLINE: &str = "修改器中心升级：Menyoo DX12 与 Kerosene 真实安装、卸载与中文配置";
 
 pub(crate) const GROUPS: &[NoteGroup] = &[
     NoteGroup {
-        heading: "运行库镜像加速与清单管理",
+        heading: "Menyoo DX12 真实安装与卸载",
         items: &[
-            NoteItem { lead: "三套独立运行库清单：", body: "VODKA（10 包，MFG 1.7.3）、Vodka Continued（12 包，专属 MFG 1.8.1）、Tequila（15 包，MFG 1.8.2，基准 v1.0.0）各自哈希锁定、独立检测与安装，互不混用。" },
-            NoteItem { lead: "官方落盘根目录：", body: "运行库按生效配置 paths.larpExe 所在目录解析（与官方 runtime_dir 规则一致）；开启便携或共存隔离分离核心路径后，不同启动器使用各自目录，共用目录时显示覆盖冲突提醒。" },
-            NoteItem { lead: "镜像加速与安全安装：", body: "GitHub 源按主镜像、备用镜像、直连自动回退，NuGet 与非 GitHub 源直连；支持 zip 与纯 Rust 7z 流式解压，整包 pin 与成员 SHA-256 双重校验，临时文件原子替换。" },
-            NoteItem { lead: "大包缓存与缺失组件修复：", body: "共用大包校验后保留本地缓存复用；「修复缺失/损坏」针对推荐异常项与已部分安装的损坏包执行，可选大包支持单包选择与本地缓存复用。" },
+            NoteItem { lead: "扫描目录与导入路径：", body: "自动扫描已识别启动器目录的 Menyoo 安装标记、运行模式、注入位置与版本，支持手动导入任意启动器或游戏根目录；同时支持导入本地完整 zip 包或已解压的官方包目录。" },
+            NoteItem { lead: "镜像加速下载与官方哈希校验：", body: "按上游官方 Release 拉取完整安装包并核对官方 SHA256SUMS.txt（清单优先直连 GitHub，镜像仅作回退），下载走配置的镜像加速与本地归档缓存复用；可在弹窗内自行勾选极速完整包（Chaos Pack）。" },
+            NoteItem { lead: "沿用官方安装器与中文预置：", body: "写入流程驱动包内官方 scripts/install.ps1（隐藏窗口、不提权、不触发防火墙 UAC），优先使用包内预编译二进制；可选预置菜单简体中文（language=zh-CN）与菜单键（默认保持原键位不改动，可在安装向导中选择），写入前自动备份原配置。" },
+            NoteItem { lead: "安全卸载与残留说明：", body: "卸载前检测相关进程是否运行、二次确认并把配置与脚本移入 CityKit 预备份目录；内核层二次校验官方安装标记，未安装目录一律跳过绝不调用脚本。卸载保留 runner 自身文件、空 mods 目录与官方 Menyoo-Backup-* 备份并明确告知路径，防火墙规则未提权不自动删除。" },
         ],
     },
     NoteGroup {
-        heading: "启动器配置与共存隔离",
+        heading: "Kerosene 汉化安装与可恢复卸载",
         items: &[
-            NoteItem { lead: "官方便携机制开关：", body: "支持 VODKA、Vodka Continued、Tequila 官方根目录便携开关；Vodka Continued「开启隔离」底层开启其官方便携模式，并额外把核心 larpExe 指向本目录 vodka-continued.exe、数据与缓存目录独立。" },
-            NoteItem { lead: "自动备份与回滚：", body: "便携隔离改动前自动备份到备份目录下的 Isolation 子目录（默认位于 CityKitData\\backups\\Isolation）；关闭便携会把便携标记与本地配置移入备份目录，多文件移出中途失败自动回滚。" },
+            NoteItem { lead: "包系识别与官方便捷参数：", body: "自动区分 Larp 系与 Victory/Darner 系官方压缩包，按官方 install.bat 包系映射核对目标目录；支持手动导入包目录或本地 zip，解压目录会逐项核对关键文件缓存哈希。" },
+            NoteItem { lead: "汉化安装向导与语言自动写入：", body: "中文界面驱动官方 install.bat /y /nopause（自动处理包系、多层目录布局、重复副本迁移与 SDL3），安装后按官方规则逐字节比对 Kerosene.asi 确认落盘，并自动写入 settings.ini 的 language=zh-CN 开启中文菜单（原 ini 自动备份）。" },
+            NoteItem { lead: "加载器保护与可恢复卸载：", body: "官方无卸载参数，CityKit 按官方卸载清单将 Kerosene 文件（含其目录内设置/截图/音乐）与确认归属的加载器移入 CityKitData\\backups 下的时间戳目录而非硬删，不触碰其它 MOD；无法确认归属的 xinput 加载器列入待确认列表由你勾选。目标目录为联接时拒绝穿透执行。" },
+            NoteItem { lead: "更新只提示到官网：", body: "Menyoo DX12（稳定版）与 Kerosene（含预发布通道）自动查询上游最新 Release，与已安装版本对比给出提示，一键打开官方 Release 页面，不自动覆盖更新。" },
         ],
     },
     NoteGroup {
-        heading: "更新汉化提示与修改器工具",
+        heading: "运行库镜像与共存隔离",
         items: &[
-            NoteItem { lead: "更新与汉化提示：", body: "启动器与汉化更新提供版本提示、官方 Release 页跳转与镜像加速链接复制；GitHub 源支持直连 API、镜像 API 与 releases.atom 回退，Gitea 源走官方接口；匹配作者名下公开汉化仓库，Tequila 识别官方内置中文。" },
-            NoteItem { lead: "修改器规划与卸载工具：", body: "提供 Kerosene 中文安装规划向导（包系布局、热键冲突检测与中文菜单说明）、Menyoo 目录检测与规划导出；Kerosene 卸载提供预演清单，Menyoo 额外支持复制官方卸载命令。" },
+            NoteItem { lead: "三套独立运行库清单：", body: "VODKA（10 包，MFG 1.7.3）、Vodka Continued（12 包，专属 MFG 1.8.1）、Tequila（15 包，MFG 1.8.2）各自哈希锁定、独立检测与安装；支持大包缓存复用与缺失损坏修复。" },
+            NoteItem { lead: "官方便携与共存隔离：", body: "支持 VODKA、Vodka Continued、Tequila 官方便携开关及 Vodka Continued 隔离模式；改动前自动备份配置到 CityKitData\\backups\\Isolation，失败自动回滚。" },
         ],
     },
     NoteGroup {
-        heading: "实例管理与界面体验",
+        heading: "使用边界与操作说明",
         items: &[
-            NoteItem { lead: "多实例管理：", body: "支持列表与卡片视图切换、左侧工作台上方实例下拉选择、按识别状态或手动排序、打开目录与更换识别目录，侧栏实时显示镜像线路延迟。" },
-            NoteItem { lead: "三套主题配色：", body: "内置「都市」「深色」「浅色」三套主题，支持顶栏一键切换、Ctrl+T 快捷键与平滑主题过渡动画。" },
-            NoteItem { lead: "Patch Notes 与错误报告：", body: "点击左上角 CityKit 图标或版本号胶囊查看当前版本功能更新说明；右下角「查看日志」旁的警示三角图标可一键复制包含错误日志与运行状态的诊断报告（自动隐藏本机用户名路径）。" },
-            NoteItem { lead: "安全操作边界：", body: "卸载清理与修改器卸载界面为预演模式（导出清单报告，不直接删除文件）；运行库安装与便携隔离需确认后执行，写入前自动检测相关进程运行状态。" },
+            NoteItem { lead: "更新与汉化只提示：", body: "启动器与汉化更新只提供版本提示、官方 Release 页跳转与镜像链接复制，不自动下载替换；启动器卸载清理界面保持预演清单导出模式，修改器安装与卸载在修改器页独立确认执行。" },
+            NoteItem { lead: "进程检测与不提权原则：", body: "安装与卸载前若检测到目标启动器或相关运行进程，会阻断并提示先手动退出；全程不申请管理员权限、不强杀任何进程，第三方修改器压缩包与脚本运行时才从上游或本地导入获取，不随本软件打包分发。" },
         ],
     },
 ];
@@ -91,7 +91,7 @@ pub fn draw_patch_notes_modal(ctx: &egui::Context, app: &mut crate::app::CityKit
                 ui.spacing_mut().item_spacing = egui::vec2(8.0, 6.0);
                 widgets::pill(ui, NOTE_VERSION, p.accent, p.accent_soft);
                 widgets::pill(ui, NOTE_DATE, p.info, p.info_soft);
-                widgets::pill(ui, "首个正式版", p.ok, p.ok_soft);
+                widgets::pill(ui, "功能更新", p.ok, p.ok_soft);
             });
             ui.add_space(4.0);
             ui.add(egui::Label::new(RichText::new(NOTE_HEADLINE).size(12.5).strong().color(p.sub)).wrap());
