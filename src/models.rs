@@ -29,6 +29,12 @@ pub struct AppSettings {
     pub kero_pkg_source: String,
     #[serde(default)]
     pub menyoo_pkg_source: String,
+    /// 修改器官方包下载/解压缓存目录（留空使用默认 CityKitData\mod-cache）
+    #[serde(default)]
+    pub mod_cache_dir: String,
+    /// 首次启动引导（选择/自动扫描启动器目录）是否已完成或跳过
+    #[serde(default)]
+    pub first_run_prompted: bool,
 }
 
 impl Default for AppSettings {
@@ -48,6 +54,8 @@ impl Default for AppSettings {
             mod_custom_targets: Vec::new(),
             kero_pkg_source: String::new(),
             menyoo_pkg_source: String::new(),
+            mod_cache_dir: String::new(),
+            first_run_prompted: false,
         }
     }
 }
@@ -86,12 +94,25 @@ impl AppSettings {
         Self::data_root().join("config.json")
     }
 
+    /// 修改器下载/解压缓存目录（自定义为空时回退到 CityKitData\mod-cache）。
+    pub fn mod_cache_root_path(&self) -> PathBuf {
+        let t = self.mod_cache_dir.trim();
+        if t.is_empty() {
+            Self::data_root().join("mod-cache")
+        } else {
+            PathBuf::from(t)
+        }
+    }
+
     pub fn load() -> Self {
         let p = Self::config_path();
         if let Ok(s) = std::fs::read_to_string(p) {
             if let Ok(mut v) = serde_json::from_str::<AppSettings>(&s) {
-                // Ensure CityKit default on first migration is respected as saved
-                let _ = &mut v;
+                // 旧版独立的 larp 档位已合并进 LarpCity：迁移旧自定义路径与手动排序记录
+                if let Some(old_path) = v.custom_paths.remove("larp") {
+                    v.custom_paths.entry("larpcity".to_string()).or_insert(old_path);
+                }
+                v.instance_order.retain(|id| id != "larp");
                 return v;
             }
         }
@@ -104,8 +125,31 @@ impl AppSettings {
             std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
         }
         let txt = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
-        std::fs::write(p, txt).map_err(|e| e.to_string())
+        std::fs::write(p, txt).map_err(|e| e.to_string())?;
+        set_mod_cache_root(self.mod_cache_root_path());
+        Ok(())
     }
+}
+
+static MOD_CACHE_ROOT_CACHE: std::sync::OnceLock<Mutex<PathBuf>> = std::sync::OnceLock::new();
+
+/// 更新全局生效的修改器缓存根目录（App 启动与设置保存时调用）。
+pub fn set_mod_cache_root(p: PathBuf) {
+    let cell = MOD_CACHE_ROOT_CACHE.get_or_init(|| Mutex::new(PathBuf::new()));
+    if let Ok(mut guard) = cell.lock() {
+        *guard = p;
+    }
+}
+
+/// 供后台线程/静态函数读取当前生效的修改器缓存根目录。
+pub fn mod_cache_root_cached() -> PathBuf {
+    let cell = MOD_CACHE_ROOT_CACHE.get_or_init(|| Mutex::new(PathBuf::new()));
+    if let Ok(guard) = cell.lock() {
+        if !guard.as_os_str().is_empty() {
+            return guard.clone();
+        }
+    }
+    AppSettings::default().mod_cache_root_path()
 }
 
 #[derive(Debug, Clone)]

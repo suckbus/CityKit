@@ -257,6 +257,8 @@ pub struct IsolationPreview {
     pub steps: Vec<String>,
     pub path_diffs: Vec<PathDiffLine>,
     pub warnings: Vec<String>,
+    /// 面向排障与兼容性核对的详细说明（默认折叠展示，不干扰主流程确认）
+    pub detailed_notes: Vec<String>,
     pub blockers: Vec<String>,
     pub running_processes: Vec<String>,
     pub copy_data_bytes: u64,
@@ -268,6 +270,32 @@ pub struct IsolationPreview {
     pub marker_preexisted: bool,
     pub local_config_preexisted: bool,
     pub data_preexisted: bool,
+}
+
+impl IsolationPreview {
+    /// 后台计算完成前使用的占位预演：只含基本信息，界面显示加载中。
+    pub fn placeholder(kind: IsolationKind, target_dir: &Path, options: IsolationOptions, backup_root: &Path) -> Self {
+        Self {
+            kind,
+            target_dir: target_dir.to_path_buf(),
+            options,
+            backup_parent: backup_root.join("Isolation"),
+            steps: Vec::new(),
+            path_diffs: Vec::new(),
+            warnings: Vec::new(),
+            detailed_notes: Vec::new(),
+            blockers: Vec::new(),
+            running_processes: Vec::new(),
+            copy_data_bytes: 0,
+            src_data_dir: None,
+            should_copy_data: false,
+            should_set_mods: None,
+            config_to_write: None,
+            marker_preexisted: false,
+            local_config_preexisted: false,
+            data_preexisted: false,
+        }
+    }
 }
 
 pub const WATCHED_PROCESSES: &[&str] = &[
@@ -372,6 +400,7 @@ pub fn build_isolation_preview(
 ) -> IsolationPreview {
     let mut steps = Vec::new();
     let mut warnings = Vec::new();
+    let mut detailed_notes = Vec::new();
     let mut blockers = Vec::new();
     let mut path_diffs = Vec::new();
 
@@ -602,7 +631,7 @@ pub fn build_isolation_preview(
                 "两个启动器仍共享 %LOCALAPPDATA%\\app.skuza.vodka\\instance 锁目录，且使用同一游戏目录：隔离是为了防止配置与核心版本互相覆盖，请不要同时打开两家启动器或同时运行游戏。"
                     .to_string(),
             );
-            warnings.push(
+            detailed_notes.push(
                 "回滚注意：官方判定规则是“标记或本地 launcher-config.json 任一存在即为便携”。以后还原时必须同时移出这两个文件（CityKit 的「还原隔离」已自动处理，不会只删标记留配置）。"
                     .to_string(),
             );
@@ -612,13 +641,69 @@ pub fn build_isolation_preview(
             warnings.push(format!(
                 "开启后 {disp_name} 将不再读取公共 %APPDATA%\\{appdata_name} 里的配置，而在自身目录生成/读写本地配置；原 AppData 文件保持不动。"
             ));
+            let default_data = if is_tq {
+                tequila_default_base(roaming_appdata).join("data")
+            } else {
+                roaming_appdata.join(appdata_name).join("data")
+            };
+            let old_data = old_snap
+                .as_ref()
+                .map(|s| s.data_dir.trim())
+                .filter(|s| !s.is_empty())
+                .map(PathBuf::from)
+                .unwrap_or(default_data);
+            src_data_dir = Some(old_data.clone());
+            if old_data.is_dir() && !same_path(&old_data, &data_dir_target) {
+                copy_data_bytes = ck_uninstall::dir_size_no_follow(&old_data);
+            }
             if options.point_cache_to_self {
                 steps.push(format!(
-                    "缓存与数据路径指向本目录（cacheDir={}，dataDir={}，已有外部缓存文件不会自动删除或搬移）",
-                    new_cache_dir.display(),
-                    new_data_dir.display()
+                    "数据与缓存路径指向本目录（dataDir={}，cacheDir={}）",
+                    new_data_dir.display(),
+                    new_cache_dir.display()
                 ));
-                warnings.push("原外部目录里已有的 data/cache 文件不会自动搬过来：若里面有需要保留的存档或设置，请手动复制一份到目标目录（缓存可不搬，会自动重建）。".to_string());
+                if same_path(&old_data, &data_dir_target) {
+                    // 原 data 已在启动器便携目录内，无需复制
+                } else if data_preexisted {
+                    if options.copy_data_to_vc {
+                        warnings.push(format!(
+                            "{} 目录下已有 data 文件夹：不覆盖不合并，本次忽略“复制 data 副本”选项，dataDir 直接指向该目录。",
+                            disp_name
+                        ));
+                    }
+                    steps.push(format!("dataDir 直接指向已有目录 {}", data_dir_target.display()));
+                } else if old_data.is_dir() {
+                    if options.copy_data_to_vc {
+                        if copy_data_bytes > MAX_AUTO_COPY_DATA_BYTES {
+                            blockers.push(format!(
+                                "源 data 目录体积 {} 超过 512 MB 安全上限，已阻止自动复制；请取消勾选复制或手动处理。",
+                                fmt_mb(copy_data_bytes)
+                            ));
+                        } else {
+                            should_copy_data = true;
+                            steps.push(format!(
+                                "把现有 data（存档与本地设置）{} 复制一份到 {}（约 {}，原目录不动）",
+                                old_data.display(),
+                                data_dir_target.display(),
+                                fmt_mb(copy_data_bytes)
+                            ));
+                            warnings.push(
+                                "data 复制完成后两边已有存档与本地设置一致、之后各自独立；原 data 目录保持不动。"
+                                    .to_string(),
+                            );
+                        }
+                    } else {
+                        steps.push(format!(
+                            "dataDir 改为指向新的空目录 {}（按你的选择不复制原 data）",
+                            data_dir_target.display()
+                        ));
+                        warnings.push(format!(
+                            "原 data（{}）不复制：便携模式首次打开将看不到原目录里的存档与本地设置，可稍后手动复制。",
+                            old_data.display()
+                        ));
+                    }
+                }
+                warnings.push("缓存目录（cache）不复制，改由启动器在便携目录按需重建。".to_string());
             } else {
                 warnings.push("未勾选重定向 data/cache：便携开关只改变配置文件读写位置；若配置里已存绝对路径（如仍指向 AppData 下的 cache），缓存/数据仍会写到该外部绝对路径。".to_string());
             }
@@ -626,22 +711,22 @@ pub fn build_isolation_preview(
                 warnings.push(format!("{disp_name} 当前已处于便携状态：本次将刷新本地配置路径并保留原文件备份。"));
             }
             if is_tq {
-                warnings.push(format!(
+                detailed_notes.push(format!(
                     "更新后路径会不会失效（已对照 Tequila 1.0.0 config.rs 源码核实）：① cacheDir：启动时只有检测到路径的某一级目录名等于 app.skuza.vodka（不区分大小写）才会被 migrate_vk_cache_dir 自动改为 base 目录下的 cache（便携时即 Tequila 目录\\cache）；指向你自己的独立目录不会改。② larpExe（核心路径）：若文件名是旧名 larp.exe/vodka.exe 且同目录有 tequila.exe、或原文件已不存在、或启动器旁的 tequila.exe 构建 ID 与当前启动器一致但所保存的核心构建 ID 不同或不存在（例如新解压一份 Tequila 到新文件夹运行），启动时 follow_matching_engine 会自动把核心路径改为启动器旁的 tequila.exe——所以手动指向另一份不同版本的外部 tequila.exe 可能被改回自带核心。③ 经验推断（上游更新器细节未逐行核实）：正常启动器内更新一般只替换程序文件、不删标记与本地配置；清空文件夹重新解压会删掉旁边的标记与配置（CityKit 备份可找回）；回滚旧版本时上游二进制含配置修复逻辑，可能重写 paths。"
                 ));
             } else {
-                warnings.push(format!(
+                detailed_notes.push(format!(
                     "更新后路径会不会失效：启动器内正常更新只替换程序文件，一般不会删程序旁的 {marker_display} 或本地 launcher-config.json，有效绝对路径的 dataDir/cacheDir 通常持续有效（larpExe 若指向旧名 vodka.exe/larp.exe 可能被上游 migrate_core_exe 迁到同目录新名核心）。可能失效或被改写的四种情况：① 未开便携隔离时与其他实例共用 AppData 配置互相覆盖；② 回滚旧版本触发上游配置兼容重写；③ 手动清空文件夹后重新解压安装会删掉旁边的标记与本地配置（可在 CityKit 备份目录找回）；④ 首启无本地配置时环境变量 LARP_CACHE_DIR / LARP_DATA_DIR 会参与默认值推导（已有本地配置后则以 JSON 配置为准）。"
                 ));
             }
             if is_tq {
-                warnings.push("Tequila 说明：paths 使用 dataDir/cacheDir（源码无 modsDir 字段），本操作不新增也不改写 MOD 路径字段；Tequila 的 MFG 1.8.2 等运行库清单与 VODKA 不通用，便携开关只改配置存放位置，不动运行库清单。".to_string());
+                detailed_notes.push("Tequila 说明：paths 使用 dataDir/cacheDir（源码无 modsDir 字段），本操作不新增也不改写 MOD 路径字段；Tequila 的 MFG 1.8.2 等运行库清单与 VODKA 不通用，便携开关只改配置存放位置，不动运行库清单。".to_string());
             }
         }
 
         for env_k in ["LARP_CACHE_DIR", "LARP_DATA_DIR"] {
             if std::env::var_os(env_k).map(|v| !v.is_empty()).unwrap_or(false) {
-                warnings.push(format!(
+                detailed_notes.push(format!(
                     "检测到环境变量 {env_k} 当前已设置：上游源码仅在没有本地 launcher-config.json 的首次初始化（Config::initial）时读取它作为默认 {}；生成/保留本地配置后不再覆盖 JSON 里的值（以后若删掉本地配置回到首启初始化才会再参与默认值）。",
                     if env_k == "LARP_CACHE_DIR" { "cacheDir" } else { "dataDir" }
                 ));
@@ -656,6 +741,7 @@ pub fn build_isolation_preview(
             steps,
             path_diffs,
             warnings,
+            detailed_notes,
             blockers,
             running_processes,
             copy_data_bytes,
@@ -685,9 +771,9 @@ pub fn build_isolation_preview(
             }
         }
         if is_tq {
-            warnings.push("官方判定规则（Tequila main.rs:1125）：tequila-portable.txt、vodka-portable.txt、launcher-config.json 三个普通文件任一存在即为便携。因此关闭便携必须把这三个里存在的文件全部移出目录（包括可能被手动放过的 vodka-portable.txt），只删 tequila-portable.txt 是无效的。".to_string());
+            detailed_notes.push("官方判定规则（Tequila main.rs:1125）：tequila-portable.txt、vodka-portable.txt、launcher-config.json 三个普通文件任一存在即为便携。因此关闭便携必须把这三个里存在的文件全部移出目录（包括可能被手动放过的 vodka-portable.txt），只删 tequila-portable.txt 是无效的。".to_string());
         } else {
-            warnings.push("官方判定规则是“launcher-config.json 或 vodka-portable.txt 任一存在即为便携”。因此关闭/还原必须把两个文件一并移出目录，只删标记是无效的。".to_string());
+            detailed_notes.push("官方判定规则是“launcher-config.json 或 vodka-portable.txt 任一存在即为便携”。因此关闭/还原必须把两个文件一并移出目录，只删标记是无效的。".to_string());
         }
         warnings.push(format!(
             "关闭后启动器将恢复读取公共目录 {}\\launcher-config.json（本操作不写回该公共文件，避免新版字段影响原版旧配置）。",
@@ -708,6 +794,7 @@ pub fn build_isolation_preview(
             steps,
             path_diffs,
             warnings,
+            detailed_notes,
             blockers,
             running_processes,
             copy_data_bytes: 0,
@@ -981,6 +1068,25 @@ pub fn execute_isolation(
                     .unwrap_or_else(|| preview.target_dir.join("cache"));
                 (d, c)
             };
+            if preview.options.point_cache_to_self && preview.options.copy_data_to_vc && preview.should_copy_data && !dd.exists() {
+                if let Some(src_data) = &preview.src_data_dir {
+                    if src_data.is_dir() && !same_path(src_data, &dd) {
+                        let total = ck_uninstall::dir_size_no_follow(src_data);
+                        if total > MAX_AUTO_COPY_DATA_BYTES {
+                            return Err(format!(
+                                "源 data 体积 {} 超过安全上限，未执行复制，也未写入配置。",
+                                fmt_mb(total)
+                            ));
+                        }
+                        let mut budget = MAX_AUTO_COPY_DATA_BYTES;
+                        if let Err(e) = copy_dir_no_follow_inner(src_data, &dd, &mut budget) {
+                            return Err(format!(
+                                "复制 data 副本到便携目录失败（配置尚未写入，已中止）：{e}"
+                            ));
+                        }
+                    }
+                }
+            }
             apply_paths_updates(&mut json, &larp_exe, &dd, &cd, None);
         }
 
@@ -1275,6 +1381,7 @@ mod tequila_iso_tests {
         let tq_app = roaming.join("app.tequila.launcher");
         fs::create_dir_all(tq_app.join("data")).unwrap();
         fs::create_dir_all(tq_app.join("cache")).unwrap();
+        fs::write(tq_app.join("data").join("save1.dat"), b"TQ-SAVE-123").unwrap();
         let tq = root.join("Tequila");
         fs::create_dir_all(&tq).unwrap();
         fs::write(tq.join("tequila.exe"), b"fake-tequila-core").unwrap();
@@ -1295,7 +1402,8 @@ mod tequila_iso_tests {
 
         let pv = build_isolation_preview(IsolationKind::TequilaPortableEnable, &tq, &roaming, &backup_root, IsolationOptions::default(), &rf);
         assert!(pv.blockers.is_empty(), "blockers: {:?}", pv.blockers);
-        assert!(pv.warnings.iter().any(|w| w.contains("更新后路径会不会失效")), "弹窗必须包含更新后路径有效性提示");
+        assert!(pv.detailed_notes.iter().any(|w| w.contains("更新后路径会不会失效")), "详细说明必须保留更新后路径有效性提示");
+        assert!(!pv.warnings.iter().any(|w| w.contains("更新后路径会不会失效")), "长技术说明应折叠到详细说明，不占主确认界面");
         execute_isolation(&pv, &roaming, &rf).unwrap();
 
         assert!(tq.join("tequila-portable.txt").is_file());
@@ -1310,6 +1418,8 @@ mod tequila_iso_tests {
         assert!(raw_local["paths"].get("modsDir").is_none(), "Tequila 配置绝不能新增 modsDir 字段");
         assert_eq!(raw_local["theme"], "Dark");
         assert_eq!(fs::read(&shared_cfg).unwrap(), before_shared, "Tequila AppData 原配置必须一字不变");
+        assert_eq!(fs::read(tq.join("data").join("save1.dat")).unwrap(), b"TQ-SAVE-123", "勾选复制时应把 AppData data 副本复制到 Tequila 便携目录");
+        assert!(tq_app.join("data").join("save1.dat").is_file(), "原 AppData data 必须保留不动");
 
         // Stray vodka-portable.txt also triggers Tequila portable
         fs::write(tq.join("vodka-portable.txt"), b"").unwrap();

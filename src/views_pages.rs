@@ -70,6 +70,9 @@ pub fn draw_page(ctx: &egui::Context, app: &mut CityKitApp, ui: &mut Ui) {
         Page::Logs => page_logs(app, ui),
         Page::Settings => page_settings(app, ui),
     }
+    if app.backup_delete_target.is_some() {
+        draw_backup_delete_modal(ctx, app);
+    }
     let _ = ctx;
 }
 
@@ -123,7 +126,7 @@ fn page_overview(app: &mut CityKitApp, ui: &mut Ui) {
         ui.set_min_width(ui.available_width());
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 10.0;
-            ui.label(RichText::new(format!("启动器列表 · 已识别 {installed_cnt} / 9")).size(14.0).strong().color(p.text));
+            ui.label(RichText::new(format!("启动器列表 · 已识别 {installed_cnt} / {}", app.instances.len())).size(14.0).strong().color(p.text));
             widgets::pill(ui, &format!("当前：{cur_name}"), p.accent, p.accent_soft);
             if app.scanning { ui.spinner(); }
             ui.add_space(8.0);
@@ -303,7 +306,7 @@ fn page_overview(app: &mut CityKitApp, ui: &mut Ui) {
             card_subtitle(ui, "运行库镜像加速与本地复用", Some("GitHub 源生效"), &p);
             ui.label(RichText::new(format!("主镜像：{}", app.settings.mirror_primary)).size(12.0).color(p.text));
             let mut pr = app.prefer_local_reuse;
-            if switch_toggle(ui, &mut pr, &p, "优先复制本机同哈希文件（免下载）") { app.prefer_local_reuse = pr; }
+            if switch_toggle(ui, &mut pr, &p, "优先复制本机可复用运行库（免下载）") { app.prefer_local_reuse = pr; }
         });
         col_card(ui, &p, col_w, |ui| {
             card_subtitle(ui, "更新与汉化说明", Some("仅提示 · 不下载"), &p);
@@ -317,7 +320,7 @@ fn page_runtimes(app: &mut CityKitApp, ui: &mut Ui) {
     let p = app.pal();
     let pid = app.cur().profile_id.clone();
     let pname = app.cur().name.clone();
-    page_header(ui, "运行库", "VODKA、Vodka Continued 与 Tequila 各自独立运行库清单与哈希锁定；镜像加速下载、修复并优先本机同哈希复用。", &p);
+    page_header(ui, "运行库", "VODKA、Vodka Continued 与 Tequila 各自独立运行库清单；镜像分段加速下载、修复并优先复用本机已有运行库。", &p);
 
     let Some(rt_key) = app.rt_key_for(&pid) else {
         widgets::soft_banner(ui, &format!("{pname} 不使用手动运行库清单"), "该启动器运行库由官方自管或官方包已内置。可在顶栏切换实例，或直接进入下方 VODKA / VC / Tequila 面板。", &p, p.info, p.info_soft);
@@ -375,10 +378,11 @@ fn page_runtimes(app: &mut CityKitApp, ui: &mut Ui) {
             ui.label(RichText::new(format!("当前内置运行库清单基准：{brand} {baseline}")).size(11.5).color(p.t3));
             if let Some(r) = app.find_release(rt_key) {
                 if r.tag != "查询失败" {
+                    let shown = crate::updater::display_release_tag(&r.tag);
                     if manifest_baseline_matches(&r.tag, baseline) {
-                        widgets::pill(ui, &format!("上游 {} 与清单基准匹配", r.tag), p.ok, p.ok_soft);
+                        widgets::pill(ui, &format!("上游 {shown} 与清单基准匹配"), p.ok, p.ok_soft);
                     } else {
-                        widgets::pill(ui, &format!("上游已到 {}，清单基准为 {baseline}", r.tag), p.warn, p.warn_soft);
+                        widgets::pill(ui, &format!("上游已到 {shown}，清单基准为 {baseline}"), p.warn, p.warn_soft);
                     }
                 }
             } else {
@@ -390,7 +394,7 @@ fn page_runtimes(app: &mut CityKitApp, ui: &mut Ui) {
         });
         if let Some(r) = app.find_release(rt_key) {
             if r.tag != "查询失败" && !manifest_baseline_matches(&r.tag, baseline) {
-                widgets::soft_banner(ui, &format!("上游 {brand} 已发布 {}，运行库清单可能需要适配", r.tag), "上游未来若升级运行库版本或增减包，旧基准清单可能缺少新组件或拉取旧版。CityKit 运行库页显示的是内置基准清单（不会自动混入未核对的版本）；可先点下方按钮打开上游 Release 查看新增组件说明。", &p, p.warn, p.warn_soft);
+                widgets::soft_banner(ui, &format!("上游 {brand} 已发布 {}，运行库清单可能需要适配", crate::updater::display_release_tag(&r.tag)), "上游未来若升级运行库版本或增减包，旧基准清单可能缺少新组件或拉取旧版。CityKit 运行库页显示的是内置基准清单（不会自动混入未核对的版本）；可先点下方按钮打开上游 Release 查看新增组件说明。", &p, p.warn, p.warn_soft);
                 let rel_url = ck_profiles::profile_by_id(pid.as_str()).map(|pr| pr.release_page_url).unwrap_or("https://github.com/recompdev/tequila/releases");
                 if widgets::secondary_button(ui, &format!("打开 {brand} 上游 Release 页核对"), &p, true).clicked() {
                     actions::open_url(rel_url);
@@ -447,20 +451,20 @@ fn page_runtimes(app: &mut CityKitApp, ui: &mut Ui) {
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let mut pr = app.prefer_local_reuse;
-                if switch_toggle(ui, &mut pr, &p, "本机同哈希复用") { app.prefer_local_reuse = pr; }
+                if switch_toggle(ui, &mut pr, &p, "本机复用（直接复制）") { app.prefer_local_reuse = pr; }
             });
         });
         ui.add_space(10.0);
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = Vec2::new(8.0, 6.0);
             if widgets::primary_button(ui, &format!("安装推荐组件（{}）", recommended_ids.len()), &p, !app.scanning).clicked() {
-                app.install_modal = Some(crate::app::RtInstallRequest { profile_id: pid.clone(), ck: ck.clone(), root: root.clone(), ids: recommended_ids.clone(), kind_label: "推荐组件".into(), ack: false });
+                app.install_modal = Some(crate::app::RtInstallRequest { profile_id: pid.clone(), ck: ck.clone(), root: root.clone(), ids: recommended_ids.clone(), kind_label: "推荐组件".into(), ack: false, force_redownload: false });
             }
             if widgets::secondary_button(ui, &format!("安装全部（含可选 {}）", all_ids.len()), &p, true).clicked() {
-                app.install_modal = Some(crate::app::RtInstallRequest { profile_id: pid.clone(), ck: ck.clone(), root: root.clone(), ids: all_ids.clone(), kind_label: "全部组件（含可选）".into(), ack: false });
+                app.install_modal = Some(crate::app::RtInstallRequest { profile_id: pid.clone(), ck: ck.clone(), root: root.clone(), ids: all_ids.clone(), kind_label: "全部组件（含可选）".into(), ack: false, force_redownload: false });
             }
             if widgets::secondary_button(ui, &format!("修复缺失/损坏（{}）", bad_ids.len()), &p, !bad_ids.is_empty() && total_n > 0).clicked() {
-                app.install_modal = Some(crate::app::RtInstallRequest { profile_id: pid.clone(), ck: ck.clone(), root: root.clone(), ids: bad_ids.clone(), kind_label: "异常修复（推荐缺失或损坏项）".into(), ack: false });
+                app.install_modal = Some(crate::app::RtInstallRequest { profile_id: pid.clone(), ck: ck.clone(), root: root.clone(), ids: bad_ids.clone(), kind_label: "异常修复（推荐缺失或损坏项）".into(), ack: false, force_redownload: true });
             }
             if widgets::ghost_button(ui, "检测本机可复用文件", &p).clicked() {
                 app.trigger_reuse_check(&pid, rt_key, &root, &all_ids);
@@ -482,7 +486,7 @@ fn page_runtimes(app: &mut CityKitApp, ui: &mut Ui) {
         ui.add_space(10.0);
     } else if let Some(items) = app.reuse_preview.get(&ck).filter(|v| !v.is_empty()) {
         let sample = items.iter().take(2).map(|(pid_s, donor, _)| format!("{pid_s} <- {}", donor.display())).collect::<Vec<_>>().join("；");
-        widgets::soft_banner(ui, &format!("本机可免下载复用 {} 个文件（安装时自动优先复制并校验）", items.len()), &sample, &p, p.ok, p.ok_soft);
+        widgets::soft_banner(ui, &format!("本机可免下载复用 {} 个文件（安装时直接复制，不再重复哈希）", items.len()), &sample, &p, p.ok, p.ok_soft);
         ui.add_space(10.0);
     }
 
@@ -499,14 +503,7 @@ fn page_runtimes(app: &mut CityKitApp, ui: &mut Ui) {
                 let row_rect_top = ui.cursor().min;
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 12.0;
-                    // 32x32 .rt-ico badge
-                    let ir = ui.allocate_space(Vec2::new(32.0, 32.0)).1;
-                    ui.painter().rect_filled(ir, 8.0, p.card2);
-                    ui.painter().rect_stroke(ir, 8.0, Stroke::new(1.0_f32, p.line_soft), StrokeKind::Inside);
-                    let tag: String = pkg.id.split('-').next().unwrap_or(&pkg.id).chars().take(3).collect::<String>().to_uppercase();
-                    ui.painter().text(ir.center(), egui::Align2::CENTER_CENTER, &tag, FontId::proportional(10.5), p.accent);
-
-                    // Title + status pills
+                    // Title + status pills（运行库列表不显示图标）
                     ui.vertical(|ui| {
                         ui.set_min_width((ui.available_width() - 250.0).max(300.0));
                         ui.horizontal_wrapped(|ui| {
@@ -556,7 +553,7 @@ fn page_runtimes(app: &mut CityKitApp, ui: &mut Ui) {
         if let Err(e) = actions::open_dir_select(tpath) { app.toast(e, p.danger); }
     }
     if let Some((ids, label)) = modal_ids {
-        app.install_modal = Some(crate::app::RtInstallRequest { profile_id: pid.clone(), ck: ck.clone(), root: root.clone(), ids, kind_label: label, ack: false });
+        app.install_modal = Some(crate::app::RtInstallRequest { profile_id: pid.clone(), ck: ck.clone(), root: root.clone(), ids, kind_label: label, ack: false, force_redownload: true });
     }
 }
 
@@ -572,15 +569,18 @@ fn page_updates(app: &mut CityKitApp, ui: &mut Ui) {
     let cur_name = app.cur().name.clone();
     let cur_ver = app.cur().version.clone().unwrap_or_else(|| "-".into());
     let cur_rt_installed = app.cur().installed;
-    let (rel_url, is_gh, src_note, zh_repo, zh_builtin, is_vodka_orig) = {
+    let (rel_url, is_gh, src_note, zh_repo, zh_builtin) = {
         let prof = ck_profiles::profile_by_id(&cur_pid);
         let rurl = prof.as_ref().map(|pr| pr.release_page_url).unwrap_or("").to_string();
         let gh = prof.as_ref().map(|pr| pr.is_github_source).unwrap_or(false);
         let sn = prof.as_ref().map(|pr| pr.source_host_note).unwrap_or("").to_string();
         let zr = prof.as_ref().and_then(|pr| pr.zh_repo).unwrap_or("").to_string();
         let zb = prof.as_ref().and_then(|pr| pr.zh_builtin_note).unwrap_or("").to_string();
-        (rurl, gh, sn, zr, zb, cur_pid == "vodka")
+        (rurl, gh, sn, zr, zb)
     };
+    let is_vodka_orig = cur_pid == "vodka";
+    let is_victory_orig = cur_pid == "victory";
+    let cur_discontinued = ck_profiles::is_discontinued(&cur_pid);
 
     ui.horizontal(|ui| {
         if widgets::primary_button(ui, if app.updates_checking { "正在后台查询…" } else { "检查全部启动器与汉化更新" }, &p, !app.updates_checking).clicked() {
@@ -598,6 +598,10 @@ fn page_updates(app: &mut CityKitApp, ui: &mut Ui) {
         widgets::soft_banner(ui, "VODKA 原 GitHub 源已停更（仓库 404）", "skuza-oss/vodka 原仓库已不可访问，CityKit 不对其做无效的 API 轮询；如需更新请关注官方现行发布渠道。请勿访问冒名的假站下载。", &p, p.warn, p.warn_soft);
         ui.add_space(10.0);
     }
+    if is_victory_orig {
+        widgets::soft_banner(ui, "Victory Bogdy 上游已停更（仓库已删除）", "官方自建仓库已删除，CityKit 不对其做无效的 API 轮询；已安装的版本仍可正常使用，你的汉化仓库仍会单独检查更新。", &p, p.warn, p.warn_soft);
+        ui.add_space(10.0);
+    }
 
     let mut open_urls: Vec<String> = Vec::new();
     let mut copy_urls: Vec<String> = Vec::new();
@@ -612,10 +616,12 @@ fn page_updates(app: &mut CityKitApp, ui: &mut Ui) {
                 if let Some(r) = app.find_release(&cur_pid) {
                     if r.tag == "查询失败" {
                         widgets::pill(ui, "上游查询失败", p.danger, p.danger_soft);
+                    } else if r.tag == "停更" {
+                        widgets::pill(ui, "上游 停更", p.warn, p.warn_soft);
                     } else if cur_rt_installed && cur_ver != "-" && !release_matches_local(&r.tag, &cur_ver) {
-                        widgets::pill(ui, &format!("上游 {} · 有新版本", r.tag), p.ok, p.ok_soft);
+                        widgets::pill(ui, &format!("上游 {} · 有新版本", crate::updater::display_release_tag(&r.tag)), p.ok, p.ok_soft);
                     } else {
-                        widgets::pill(ui, &format!("上游 {}", r.tag), p.info, p.info_soft);
+                        widgets::pill(ui, &format!("上游 {}", crate::updater::display_release_tag(&r.tag)), p.info, p.info_soft);
                     }
                 } else if app.updates_checking {
                     widgets::pill(ui, "查询中…", p.t3, p.card2);
@@ -637,17 +643,19 @@ fn page_updates(app: &mut CityKitApp, ui: &mut Ui) {
             ui.add_space(10.0);
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = Vec2::new(8.0, 6.0);
-                if widgets::primary_button(ui, "打开官网 / Release 页", &p, !rel_url.is_empty()).clicked() {
+                if widgets::primary_button(ui, "打开官网 / Release 页", &p, !rel_url.is_empty() && !cur_discontinued).clicked() {
                     open_urls.push(rel_url.clone());
                 }
-                if is_gh && !rel_url.is_empty() {
+                if is_gh && !rel_url.is_empty() && !cur_discontinued {
                     if widgets::secondary_button(ui, "复制镜像加速页链接", &p, true).clicked() {
                         if let Some(mu) = actions::mirror_url_for(&rel_url, &app.settings.mirror_primary) { copy_urls.push(mu); }
                     }
                 }
             });
             ui.add_space(6.0);
-            let tip = if is_gh {
+            let tip = if cur_discontinued {
+                "官方源已停更（仓库已删除或不可访问），暂无可跳转的官方更新页面；已安装版本仍可正常使用。"
+            } else if is_gh {
                 "小提示：复制的是经镜像前缀拼接的链接，仅写入剪贴板，需你自行粘贴到浏览器下载；GitHub 直连慢时可使用。"
             } else if !rel_url.is_empty() {
                 "该源不是 GitHub（官方自建 git 服务或 GTA Hub），gh-proxy 类镜像站不适用，请直接从官方页面下载。"
@@ -657,7 +665,7 @@ fn page_updates(app: &mut CityKitApp, ui: &mut Ui) {
             ui.add(egui::Label::new(RichText::new(tip).size(11.0).color(p.t3)).wrap());
         });
         col_card(ui, &p, col_w, |ui| {
-            card_subtitle(ui, "汉化补丁提示（只认你的仓库）", None, &p);
+            card_subtitle(ui, "汉化补丁说明", None, &p);
             if !zh_builtin.is_empty() {
                 widgets::pill(ui, "官方内置简体中文", p.ok, p.ok_soft);
                 ui.add_space(6.0);
@@ -671,7 +679,7 @@ fn page_updates(app: &mut CityKitApp, ui: &mut Ui) {
                         if r.tag == "查询失败" {
                             widgets::pill(ui, "查询失败", p.danger, p.danger_soft);
                         } else {
-                            widgets::pill(ui, &format!("最新 {}", r.tag), p.ok, p.ok_soft);
+                            widgets::pill(ui, &format!("最新 {}", crate::updater::display_release_tag(&r.tag)), p.ok, p.ok_soft);
                         }
                     } else {
                         widgets::pill(ui, "查询中…", p.t3, p.card2);
@@ -718,15 +726,18 @@ fn page_updates(app: &mut CityKitApp, ui: &mut Ui) {
                 ui.set_min_width(ui.available_width());
                 ui.add_sized([170.0, 24.0], egui::Label::new(RichText::new(&inst.name).size(12.5).strong().color(p.text)).truncate());
                 ui.add_sized([100.0, 24.0], egui::Label::new(RichText::new(inst.version.clone().unwrap_or_else(|| "-".into())).size(12.0).color(p.t3)).truncate());
-                let tag_txt = app.find_release(&inst.profile_id).map(|r| r.tag.as_str()).unwrap_or(if inst.profile_id == "vodka" { "停更" } else if url.is_empty() { "未设源" } else { "未查询" });
+                let tag_txt = app.find_release(&inst.profile_id).map(|r| r.tag.as_str()).unwrap_or(if ck_profiles::is_discontinued(&inst.profile_id) { "停更" } else if url.is_empty() { "未设源" } else { "未查询" });
+                let tag_show = crate::updater::display_release_tag(tag_txt);
                 let (tc, tb) = if tag_txt == "查询失败" { (p.danger, p.danger_soft) } else if tag_txt == "停更" { (p.warn, p.warn_soft) } else if tag_txt == "未查询" || tag_txt == "未设源" { (p.t3, p.card2) } else if inst.version.as_ref().map(|lv| !release_matches_local(tag_txt, lv)).unwrap_or(false) { (p.ok, p.ok_soft) } else { (p.info, p.info_soft) };
-                widgets::pill(ui, tag_txt, tc, tb);
+                widgets::pill(ui, &tag_show, tc, tb);
                 
                 ui.add_space(6.0);
                 let zh_txt = if builtin { "内置简中".into() } else if zh.is_empty() { "未收录".into() } else { zh.to_string() };
                 ui.add_sized([240.0, 24.0], egui::Label::new(RichText::new(zh_txt).size(11.5).color(p.sub)).truncate());
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if !url.is_empty() {
+                    if ck_profiles::is_discontinued(&inst.profile_id) {
+                        ui.label(RichText::new("官方已停更").size(11.0).color(p.t3));
+                    } else if !url.is_empty() {
                         if widgets::ghost_button(ui, "打开官网", &p).clicked() { row_open.push(url.to_string()); }
                         if gh && widgets::ghost_button(ui, "复制镜像链接", &p).clicked() {
                             if let Some(mu) = actions::mirror_url_for(url, &app.settings.mirror_primary) { row_copy.push(mu); }
@@ -944,16 +955,69 @@ fn page_backups(app: &mut CityKitApp, ui: &mut Ui) {
         if app.backups_list.is_empty() {
             widgets::soft_banner(ui, "暂无备份条目", "当正式安装/替换内核启用后，被覆盖文件会按时间戳备份到此处，保留最近记录便于回滚。", &p, p.info, p.info_soft);
         } else {
+            let mut del_target: Option<String> = None;
             for (name, size) in &app.backups_list {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(name).size(12.5).strong().color(p.text));
                     ui.label(RichText::new(fmt_size(*size)).size(12.0).color(p.t3));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if widgets::ghost_button(ui, "删除", &p).clicked() {
+                            del_target = Some(name.clone());
+                        }
+                    });
                 });
+            }
+            if let Some(n) = del_target {
+                app.backup_delete_target = Some(n);
             }
         }
     });
     if refresh { app.refresh_backups_list(); }
     if open_dir { let _ = std::fs::create_dir_all(&app.backups_root); let _ = actions::open_dir(&app.backups_root); }
+}
+
+fn draw_backup_delete_modal(ctx: &egui::Context, app: &mut CityKitApp) {
+    let Some(name) = app.backup_delete_target.clone() else { return; };
+    let p = app.pal();
+    let path = app.backups_root.join(&name);
+    let size = app.backups_list.iter().find(|(n, _)| n == &name).map(|(_, s)| *s).unwrap_or(0);
+    let mut confirm = false;
+    let mut cancel = false;
+    let close = modal_shell(ctx, "modal-backup-delete", &format!("删除备份 · {name}"), 580.0, &p, |ui| {
+        widgets::soft_banner(
+            ui,
+            "删除后无法恢复",
+            "将永久删除该备份条目及其中的全部文件，不会影响当前正在使用的启动器与存档。请确认不再需要此备份后再删除。",
+            &p,
+            p.danger,
+            p.danger_soft,
+        );
+        ui.add_space(10.0);
+        ui.label(RichText::new(format!("备份条目：{}", name)).size(12.5).strong().color(p.text));
+        ui.add_space(4.0);
+        ui.label(RichText::new(format!("占用大小：{}", if size > 0 { fmt_size(size) } else { "文件".into() })).size(12.0).color(p.sub));
+        ui.add_space(4.0);
+        ui.label(RichText::new("完整路径：").size(12.0).color(p.sub));
+        ui.add(egui::Label::new(RichText::new(path.display().to_string()).size(11.5).color(p.sub)).wrap());
+    }, |ui| {
+        if widgets::danger_outline_button(ui, "确认删除", &p, true).clicked() { confirm = true; }
+        if widgets::secondary_button(ui, "取消", &p, true).clicked() { cancel = true; }
+    });
+    if confirm {
+        match app.delete_backup_entry(&name) {
+            Ok(()) => {
+                let ok_c = app.pal().ok;
+                app.toast(format!("已删除备份：{name}"), ok_c);
+            }
+            Err(e) => {
+                let d = app.pal().danger;
+                app.toast(e, d);
+            }
+        }
+        app.backup_delete_target = None;
+    } else if cancel || close {
+        app.backup_delete_target = None;
+    }
 }
 
 fn page_logs(app: &mut CityKitApp, ui: &mut Ui) {
@@ -998,6 +1062,7 @@ fn page_settings(app: &mut CityKitApp, ui: &mut Ui) {
     let mut save_settings = false;
     let mut self_check = false;
     let mut open_data = false;
+    let mut auto_scan_req = false;
     ui.horizontal_top(|ui| {
         ui.spacing_mut().item_spacing.x = 12.0;
         col_card(ui, &p, col_w, |ui| {
@@ -1009,9 +1074,9 @@ fn page_settings(app: &mut CityKitApp, ui: &mut Ui) {
             ui.add(egui::TextEdit::singleline(&mut app.settings.mirror_fallbacks).desired_width(f32::INFINITY).hint_text("https://ghfast.top/"));
             ui.add_space(8.0);
             let mut pr = app.prefer_local_reuse;
-            if switch_toggle(ui, &mut pr, &p, "优先本机同 SHA-256 复用") { app.prefer_local_reuse = pr; }
+            if switch_toggle(ui, &mut pr, &p, "优先复用本机运行库（直接复制）") { app.prefer_local_reuse = pr; }
             ui.add_space(6.0);
-            ui.add(egui::Label::new(RichText::new("安全规则：非 GitHub 源不走镜像前缀；先验压缩包 pin，再验文件 SHA-256 后原子替换。").size(11.0).color(p.sub)).wrap());
+            ui.add(egui::Label::new(RichText::new("安全规则：非 GitHub 源不走镜像前缀；下载安装后后台校验 SHA-256，本机可复用运行库直接复制。").size(11.0).color(p.sub)).wrap());
             ui.add_space(10.0);
             if widgets::primary_button(ui, "保存镜像与复用设置", &p, true).clicked() { save_settings = true; }
         });
@@ -1046,16 +1111,19 @@ fn page_settings(app: &mut CityKitApp, ui: &mut Ui) {
         }
     }
     if self_check { app.start_self_update_check(); }
-    if open_data { let _ = actions::open_dir(&crate::models::AppSettings::data_root()); }
+    if open_data {
+        let root = crate::models::AppSettings::data_root();
+        let _ = std::fs::create_dir_all(&root);
+        if let Err(e) = actions::open_dir(&root) { app.toast(e, p.danger); }
+    }
 
     ui.add_space(12.0);
     widgets::full_card(&p, ui, |ui| {
-        card_subtitle(ui, "外观与存储（主题命名：都市 / 深色 / 浅色）", Some("快捷键 Ctrl + T 循环切换，切换带平滑过渡"), &p);
+        card_subtitle(ui, "外观与主题（都市 / 深色 / 浅色）", Some("快捷键 Ctrl + T 循环切换，切换带平滑过渡"), &p);
         let avail = ui.available_width();
-        let col = ((avail - 3.0 * 12.0) / 4.0).max(150.0).min(280.0);
+        let col = ((avail - 2.0 * 12.0) / 3.0).max(160.0);
         let kinds = [ThemeKind::City, ThemeKind::Dark, ThemeKind::Light];
         let mut pick: Option<ThemeKind> = None;
-        let mut open_portable = false;
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = 12.0;
             for k in kinds {
@@ -1063,24 +1131,7 @@ fn page_settings(app: &mut CityKitApp, ui: &mut Ui) {
                     pick = Some(k);
                 }
             }
-            let (rect, resp) = ui.allocate_exact_size(Vec2::new(col, 158.0), Sense::hover());
-            if resp.clicked() { open_portable = true; }
-            let t = ui.ctx().animate_bool_with_time(resp.id.with("ph"), resp.hovered(), 0.14);
-            ui.painter().rect_filled(rect, 10.0, mix(p.card2, p.card, t * 0.5));
-            ui.painter().rect_stroke(rect, 10.0, Stroke::new(1.0_f32, mix(p.border, p.t3, t)), StrokeKind::Inside);
-            ui.painter().rect_filled(Rect::from_min_size(rect.min + Vec2::new(14.0, 14.0), Vec2::new(32.0, 26.0)), 6.0, p.accent_soft);
-            ui.painter().rect_stroke(Rect::from_min_size(rect.min + Vec2::new(14.0, 14.0), Vec2::new(32.0, 26.0)), 6.0, Stroke::new(1.2_f32, p.accent), StrokeKind::Inside);
-            ui.painter().text(Pos2::new(rect.left() + 56.0, rect.top() + 28.0), egui::Align2::LEFT_CENTER, "便携数据目录", FontId::proportional(13.5), p.text);
-            ui.painter().text(Pos2::new(rect.left() + 14.0, rect.top() + 74.0), egui::Align2::LEFT_CENTER, "exe 旁 CityKitData\\", FontId::proportional(12.5), p.accent);
-            ui.painter().text(Pos2::new(rect.left() + 14.0, rect.top() + 98.0), egui::Align2::LEFT_CENTER, "配置、清理报告与缓存", FontId::proportional(11.0), p.sub);
-            ui.painter().text(Pos2::new(rect.left() + 14.0, rect.top() + 120.0), egui::Align2::LEFT_CENTER, "点击卡片打开目录", FontId::proportional(11.0), p.t3);
-            let br = Rect::from_min_size(Pos2::new(rect.right() - 52.0, rect.top() + 132.0), Vec2::new(40.0, 18.0));
-            ui.painter().rect_filled(br, 5.0, p.accent_soft);
-            ui.painter().text(br.center(), egui::Align2::CENTER_CENTER, "打开", FontId::proportional(10.5), p.accent);
         });
-        if open_portable {
-            let _ = actions::open_dir(&crate::models::AppSettings::data_root());
-        }
         if let Some(k) = pick { let p_pos = app.ctx.input(|i| i.pointer.interact_pos()); app.set_theme_at(k, p_pos); }
     });
 
@@ -1088,9 +1139,14 @@ fn page_settings(app: &mut CityKitApp, ui: &mut Ui) {
     let mut save_bk_dir = false;
     let mut open_bk_dir = false;
     let mut reset_bk_dir = false;
+    let mut browse_bk_dir = false;
     widgets::full_card(&p, ui, |ui| {
         card_subtitle(ui, "备份目录（自定义存储位置）", Some("留空使用默认目录：exe 旁 CityKitData\\backups"), &p);
-        ui.add(egui::TextEdit::singleline(&mut app.backups_dir_edit).desired_width(f32::INFINITY).hint_text("例如：D:\\CityKit\\Backups（留空恢复默认）"));
+        let row_w = (ui.available_width() - 96.0).max(180.0);
+        ui.horizontal(|ui| {
+            widgets::path_input(ui, &mut app.backups_dir_edit, "例如 D:\\CityKit\\Backups（留空用默认）", row_w, &p);
+            if widgets::secondary_button(ui, "选择目录…", &p, true).clicked() { browse_bk_dir = true; }
+        });
         ui.add_space(4.0);
         ui.label(RichText::new(format!("当前生效目录：{}", app.backups_root.display())).size(11.5).color(p.t3));
         ui.label(RichText::new("说明：此处管理 CityKit 自身备份与归档目录；Kerosene 按官方脚本仍保留同级 Kerosene-backup\\ 目录便于跟随启动器迁移。").size(11.0).color(p.t3));
@@ -1107,6 +1163,15 @@ fn page_settings(app: &mut CityKitApp, ui: &mut Ui) {
             Err(e) => app.toast(e, p.danger),
         }
     }
+    if browse_bk_dir {
+        let cur = app.backups_dir_edit.trim().to_string();
+        let start = if cur.is_empty() { None } else { Some(Path::new(&cur)) };
+        match actions::pick_folder_dialog(start, "选择备份目录") {
+            Ok(Some(dir)) => app.backups_dir_edit = dir.display().to_string(),
+            Ok(None) => {}
+            Err(e) => app.toast(e, p.danger),
+        }
+    }
     if open_bk_dir {
         let _ = std::fs::create_dir_all(&app.backups_root);
         if let Err(e) = actions::open_dir(&app.backups_root) { app.toast(e, p.danger); }
@@ -1120,19 +1185,101 @@ fn page_settings(app: &mut CityKitApp, ui: &mut Ui) {
     }
 
     ui.add_space(12.0);
+    let mut save_mc_dir = false;
+    let mut open_mc_dir = false;
+    let mut reset_mc_dir = false;
+    let mut browse_mc_dir = false;
+    widgets::full_card(&p, ui, |ui| {
+        card_subtitle(ui, "修改器下载与缓存目录（自定义存储位置）", Some("留空使用默认目录：exe 旁 CityKitData\\mod-cache"), &p);
+        let row_w = (ui.available_width() - 96.0).max(180.0);
+        ui.horizontal(|ui| {
+            widgets::path_input(ui, &mut app.mod_cache_dir_edit, "例如 D:\\CityKit\\ModCache（留空用默认）", row_w, &p);
+            if widgets::secondary_button(ui, "选择目录…", &p, true).clicked() { browse_mc_dir = true; }
+        });
+        ui.add_space(4.0);
+        ui.label(RichText::new(format!("当前生效目录：{}", app.settings.mod_cache_root_path().display())).size(11.5).color(p.t3));
+        ui.label(RichText::new("说明：通过镜像下载的 Menyoo DX12 / Kerosene 官方包、解压缓存与后续重装/更新获取的包都会放在这里；更改目录不会自动搬移旧缓存，可手动复制旧目录内容到新位置。").size(11.0).color(p.t3));
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            if widgets::primary_button(ui, "保存修改器目录", &p, true).clicked() { save_mc_dir = true; }
+            if widgets::secondary_button(ui, "打开目录", &p, true).clicked() { open_mc_dir = true; }
+            if widgets::ghost_button(ui, "恢复默认", &p).clicked() { reset_mc_dir = true; }
+        });
+    });
+    if save_mc_dir {
+        match app.save_mod_cache_dir_edit() {
+            Ok(_) => app.toast(format!("修改器缓存目录已保存：{}", app.settings.mod_cache_root_path().display()), p.ok),
+            Err(e) => app.toast(e, p.danger),
+        }
+    }
+    if browse_mc_dir {
+        let cur = app.mod_cache_dir_edit.trim().to_string();
+        let start = if cur.is_empty() { None } else { Some(Path::new(&cur)) };
+        match actions::pick_folder_dialog(start, "选择修改器下载与缓存目录") {
+            Ok(Some(dir)) => app.mod_cache_dir_edit = dir.display().to_string(),
+            Ok(None) => {}
+            Err(e) => app.toast(e, p.danger),
+        }
+    }
+    if open_mc_dir {
+        let root = app.settings.mod_cache_root_path();
+        let _ = std::fs::create_dir_all(&root);
+        if let Err(e) = actions::open_dir(&root) { app.toast(e, p.danger); }
+    }
+    if reset_mc_dir {
+        match app.reset_mod_cache_dir() {
+            Ok(_) => app.toast(format!("已恢复默认修改器缓存目录：{}", app.settings.mod_cache_root_path().display()), p.ok),
+            Err(e) => app.toast(e, p.danger),
+        }
+    }
+
+    ui.add_space(12.0);
     let mut scan_save = false;
+    let mut scan_browse = false;
     widgets::full_card(&p, ui, |ui| {
         card_subtitle(ui, "启动器扫描根目录", Some("每行一个目录；扫描完全只读"), &p);
         ui.add(egui::TextEdit::multiline(&mut app.scan_roots_edit).desired_width(f32::INFINITY).desired_rows(2));
         ui.add_space(6.0);
-        if widgets::secondary_button(ui, "保存扫描根目录并重新扫描", &p, true).clicked() { scan_save = true; }
+        ui.horizontal(|ui| {
+            if widgets::secondary_button(ui, "保存扫描根目录并重新扫描", &p, true).clicked() { scan_save = true; }
+            if widgets::secondary_button(ui, "选择目录…", &p, true).clicked() { scan_browse = true; }
+            if widgets::ghost_button(ui, if app.auto_scan_running { "正在自动扫描…" } else { "自动扫描本机查找启动器" }, &p).clicked() && !app.auto_scan_running {
+                auto_scan_req = true;
+            }
+            if app.auto_scan_running { ui.spinner(); }
+        });
+        ui.label(RichText::new("填写存放各个启动器文件夹的上级目录（例如 E:\\GameTools\\GTA VI Tools）；首次打开时也会提示你输入或自动扫描。").size(11.0).color(p.t3));
     });
+    if scan_browse {
+        let start = app.scan_roots_edit
+            .lines()
+            .map(|s| s.trim())
+            .find(|s| !s.is_empty() && Path::new(s).is_dir())
+            .map(Path::new);
+        match actions::pick_folder_dialog(start, "选择启动器扫描根目录") {
+            Ok(Some(dir)) => {
+                let s = dir.display().to_string();
+                let exists = app.scan_roots_edit.lines().any(|l| l.trim().eq_ignore_ascii_case(&s));
+                if !exists {
+                    if !app.scan_roots_edit.trim().is_empty() && !app.scan_roots_edit.ends_with('\n') {
+                        app.scan_roots_edit.push('\n');
+                    }
+                    app.scan_roots_edit.push_str(&s);
+                }
+            }
+            Ok(None) => {}
+            Err(e) => app.toast(e, p.danger),
+        }
+    }
     if scan_save {
         app.settings.scan_roots = app.scan_roots_edit.split('\n').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
+        app.settings.first_run_prompted = true;
         let _ = app.settings.save();
-        app.scanning = false;
         app.start_scan();
         app.toast("扫描根目录已保存，后台开始重新扫描", p.ok);
+    }
+    if auto_scan_req {
+        app.start_auto_scan(false);
     }
 }
 
@@ -1219,6 +1366,71 @@ pub fn draw_modals(ctx: &egui::Context, app: &mut CityKitApp) {
     draw_uninstall_modal(ctx, app);
     draw_kero_modal(ctx, app);
     crate::mod_center_ui::draw_mod_center_modals(ctx, app);
+    draw_first_run_scan_modal(ctx, app);
+}
+
+fn draw_first_run_scan_modal(ctx: &egui::Context, app: &mut CityKitApp) {
+    if !app.scan_setup_open { return; }
+    let p = app.pal();
+    let mut input = app.scan_setup_input.clone();
+    let msg = app.scan_setup_msg.clone();
+    let auto_running = app.auto_scan_running;
+    let can_use = !input.trim().is_empty() && !auto_running;
+    let use_dir = std::cell::Cell::new(false);
+    let auto_scan = std::cell::Cell::new(false);
+    let browse_dir = std::cell::Cell::new(false);
+    let mut later = false;
+    let close = modal_shell(ctx, "modal-first-run-scan", "开始使用 CityKit", 620.0, &p, |ui| {
+        ui.label(RichText::new("CityKit 需要知道你的启动器放在哪里，才能识别版本、运行库和修改器。").size(12.5).strong().color(p.text));
+        ui.add_space(4.0);
+        ui.add(egui::Label::new(RichText::new("请填写存放各个启动器文件夹的上级目录，或让 CityKit 自动扫描本机常见位置。扫描全程只读，不会修改启动器文件。").size(11.5).color(p.sub)).wrap());
+        ui.add_space(10.0);
+        ui.label(RichText::new("启动器所在目录").size(12.0).strong().color(p.text));
+        let row_w = (ui.available_width() - 96.0).max(180.0);
+        let mut te_resp = None;
+        ui.horizontal(|ui| {
+            te_resp = Some(widgets::path_input(ui, &mut input, "例如 E:\\GameTools\\GTA VI Tools（存放 VODKA、Tequila 等文件夹）", row_w, &p));
+            if widgets::secondary_button(ui, "选择目录…", &p, true).clicked() { browse_dir.set(true); }
+        });
+        if let Some(te) = te_resp {
+            if te.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && !input.trim().is_empty() && !auto_running {
+                use_dir.set(true);
+            }
+        }
+        ui.add_space(8.0);
+        if auto_running {
+            ui.horizontal(|ui| { ui.spinner(); ui.label(RichText::new("正在自动扫描本机常见目录，请稍候…").size(12.0).color(p.info)); });
+            ui.add_space(4.0);
+        }
+        if let Some(m) = &msg {
+            ui.add(egui::Label::new(RichText::new(m).size(11.5).color(p.warn)).wrap());
+            ui.add_space(4.0);
+        }
+        widgets::soft_banner(ui, "之后也可以修改", "扫描根目录与修改器下载目录都能在「设置」页随时调整；也可以手动指定单个启动器的目录。", &p, p.info, p.info_soft);
+    }, |ui| {
+        if widgets::primary_button(ui, "使用此目录并扫描", &p, can_use).clicked() { use_dir.set(true); }
+        if widgets::secondary_button(ui, if auto_running { "自动扫描中…" } else { "自动扫描本机" }, &p, !auto_running).clicked() { auto_scan.set(true); }
+        if widgets::ghost_button(ui, "稍后再说", &p).clicked() { later = true; }
+    });
+    if browse_dir.get() {
+        let cur = input.trim().to_string();
+        let start = if cur.is_empty() { None } else { Some(Path::new(&cur)) };
+        match actions::pick_folder_dialog(start, "选择启动器所在目录") {
+            Ok(Some(dir)) => { input = dir.display().to_string(); app.scan_setup_msg = None; }
+            Ok(None) => {}
+            Err(e) => app.scan_setup_msg = Some(e),
+        }
+    }
+    app.scan_setup_input = input;
+    if auto_scan.get() { app.start_auto_scan(true); }
+    if use_dir.get() {
+        let attempted = app.scan_setup_input.clone();
+        match app.apply_first_run_dir(&attempted) {
+            Ok(_) => { let okc = app.pal().ok; app.toast("已保存启动器扫描目录，正在重新扫描", okc); }
+            Err(e) => app.scan_setup_msg = Some(e),
+        }
+    }
+    if later || close { app.dismiss_first_run_setup(); }
 }
 
 fn draw_rt_install_modal(ctx: &egui::Context, app: &mut CityKitApp) {
@@ -1261,7 +1473,7 @@ fn draw_rt_install_modal(ctx: &egui::Context, app: &mut CityKitApp) {
             ui.add_space(3.0);
         }
         ui.add_space(8.0);
-        widgets::soft_banner(ui, "安全校验与写入边界", "仅对 GitHub 地址使用镜像前缀（失败自动回退备用镜像与直连）；下载先验压缩包 pin，再逐个校验成员 SHA-256 后原子替换，仅写清单内 members 目标路径。支持随时取消并清理 .part 临时文件。", &p, p.info, p.info_soft);
+        widgets::soft_banner(ui, "镜像线路与安装流程", "仅对 GitHub 地址使用镜像前缀（失败自动回退备用镜像与直连）；大文件支持分段并发下载，下载完成直接安装，本地可复用文件直接复制；全部安装完成后在后台统一校验 SHA-256。支持随时取消并清理 .part 临时文件。", &p, p.info, p.info_soft);
         ui.add_space(8.0);
         let mut av = *ack_cell.borrow();
         if switch_toggle(ui, &mut av, &p, "我已核对目标目录、包数量与镜像线路，确认开始下载安装") { *ack_cell.borrow_mut() = av; }
@@ -1277,7 +1489,7 @@ fn draw_rt_install_modal(ctx: &egui::Context, app: &mut CityKitApp) {
     }
     if confirm {
         app.install_modal = None;
-        app.spawn_rt_install(&modal.profile_id, &modal.root, modal.ids.clone());
+        app.spawn_rt_install(&modal.profile_id, &modal.root, modal.ids.clone(), modal.force_redownload);
     } else if close {
         app.install_modal = None;
     }

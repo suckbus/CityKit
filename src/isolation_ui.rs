@@ -4,11 +4,15 @@ use crate::isolation::{
     IsolationPreview, PortableStatus,
 };
 use crate::models::push_log;
+use crate::scanner::BgMsg;
 use crate::theme::Palette;
 use crate::widgets;
 use eframe::egui;
 use egui::{Color32, CornerRadius, Pos2, RichText, Stroke, Ui, Vec2};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static ISO_PREVIEW_SEQ: AtomicU64 = AtomicU64::new(1);
 
 pub struct IsolationModalState {
     pub kind: IsolationKind,
@@ -16,6 +20,12 @@ pub struct IsolationModalState {
     pub options: IsolationOptions,
     pub preview: IsolationPreview,
     pub ack_checked: bool,
+    /// 预演是否已由后台线程计算完成（完成前界面显示加载中并禁用确认）
+    pub preview_ready: bool,
+    pub loading: bool,
+    pub req_token: u64,
+    /// 是否展开详细技术说明（默认折叠，保持主确认界面简洁）
+    pub details_open: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -57,28 +67,49 @@ fn find_instance_dir(app: &CityKitApp, pid: &str) -> Option<PathBuf> {
         .map(|i| i.install_dir.clone())
 }
 
+/// 在后台线程计算隔离/便携预演（会递归统计 data/cache 体积与检查进程，不能在 UI 线程做）。
+/// 返回本次请求的 token，结果通过 BgMsg::IsolationPreviewDone 回传。
+pub fn spawn_isolation_preview(
+    tx: std::sync::mpsc::Sender<BgMsg>,
+    ctx: egui::Context,
+    kind: IsolationKind,
+    target_dir: &Path,
+    backups_root: &Path,
+    options: &IsolationOptions,
+) -> u64 {
+    let token = ISO_PREVIEW_SEQ.fetch_add(1, Ordering::Relaxed);
+    let target = target_dir.to_path_buf();
+    let broot = backups_root.to_path_buf();
+    let opts = options.clone();
+    std::thread::spawn(move || {
+        // 一次性进程快照，避免对每个被监视进程名重复枚举进程列表
+        let names = crate::actions::running_process_names_lower();
+        let check = |n: &str| names.contains(&n.to_lowercase());
+        let roaming = appdata_roaming();
+        let preview = build_isolation_preview(kind, &target, &roaming, &broot, opts, &check);
+        let _ = tx.send(BgMsg::IsolationPreviewDone { token, preview });
+        ctx.request_repaint();
+    });
+    token
+}
+
 pub fn open_isolation_modal_for_dir(app: &mut CityKitApp, kind: IsolationKind, dir: PathBuf) {
     let b_root = app.backups_root.clone();
-    let roaming = appdata_roaming();
-    let mut options = IsolationOptions::default();
-    if kind == IsolationKind::VcIsolateEnable {
-        let st = inspect_portable(&dir, true, &roaming);
-        if let Some(p) = &st.paths {
-            let dp = PathBuf::from(&p.data_dir);
-            if dp.is_dir() && ck_uninstall::dir_size_no_follow(&dp) > crate::isolation::MAX_AUTO_COPY_DATA_BYTES {
-                options.copy_data_to_vc = false;
-            }
-        }
-    }
-    let preview = build_isolation_preview(
+    let options = IsolationOptions::default();
+    let preview = IsolationPreview::placeholder(kind, &dir, options.clone(), &b_root);
+    let token = spawn_isolation_preview(app.tx.clone(), app.ctx.clone(), kind, &dir, &b_root, &options);
+    app.isolation_modal = Some(IsolationModalState {
         kind,
-        &dir,
-        &roaming,
-        &b_root,
-        options.clone(),
-        &|name| crate::actions::is_process_running(name),
-    );
-    app.isolation_modal = Some(IsolationModalState { kind, target_dir: dir, options: preview.options.clone(), preview, ack_checked: false });
+        target_dir: dir,
+        options,
+        preview,
+        ack_checked: false,
+        preview_ready: false,
+        loading: true,
+        req_token: token,
+        details_open: false,
+    });
+    app.ctx.request_repaint();
 }
 
 fn vc_core_healthy(st: &PortableStatus) -> bool {
@@ -442,28 +473,28 @@ fn collect_other_notes(app: &CityKitApp, local: &Path) -> Vec<OtherNote> {
 fn banner_texts(kind: IsolationKind) -> (&'static str, &'static str) {
     match kind {
         IsolationKind::VcIsolateEnable => (
-            "开启隔离 = 开启 VC 的官方便携模式，并额外对齐核心与独立目录",
-            "是的，底层开关是同一个官方机制：程序旁存在 vodka-portable.txt 或 launcher-config.json 即触发官方便携。与单纯手动开便携的区别是：本向导还会把核心 larpExe 指向本目录 vodka-continued.exe，并把 dataDir/cacheDir 整理到本目录独立路径（可选复制一份 data 副本），避免「便携已开但核心仍指向外部 VODKA」导致运行库与配置依旧共用。原版 VODKA 与公共 AppData 原文件不动。",
+            "开启 VC 共存隔离",
+            "让 Vodka Continued 使用独立的核心、配置与数据目录，避免与原版 VODKA 互相覆盖。原版配置与 AppData 文件保持不动，可随时还原。",
         ),
         IsolationKind::VcIsolateRestore => (
-            "把 VC 移回公共 AppData 模式：要移出的文件全部放进备份目录，绝不永久删除",
-            "回滚不是简单删标记——官方规则下只要本地 launcher-config.json 还在就会继续便携。本操作会把本地配置与标记一起移到备份目录。",
+            "还原 VC 为 AppData 配置模式",
+            "把本地配置与便携标记移入备份目录，恢复读取公共 AppData 配置；不会永久删除文件。",
         ),
         IsolationKind::VodkaPortableEnable => (
-            "让 VODKA 的设置与缓存配置集中保存在它自己的文件夹",
-            "在 VODKA 启动器旁放置官方 vodka-portable.txt 与本地配置。以后修改设置、记录时长与窗口状态不再写 %APPDATA%\\app.skuza.vodka。",
+            "开启 VODKA 便携模式",
+            "把配置、数据与缓存集中到 VODKA 自己的目录，不再读写 AppData 下的配置。原 AppData 文件保持不动，可随时关闭便携。",
         ),
         IsolationKind::VodkaPortableDisable => (
-            "关闭 VODKA 便携：本地配置与标记移入备份目录，恢复读取 AppData",
-            "不会硬删你的文件；移出的本地配置可在备份目录随时找回。",
+            "关闭 VODKA 便携模式",
+            "把本地配置与便携标记移入备份目录，恢复读取 AppData；备份可随时找回。",
         ),
         IsolationKind::TequilaPortableEnable => (
-            "只改动 Tequila 自身目录：官方 tequila-portable.txt 便携开关，AppData 原文件不动",
-            "Tequila 官方规则是程序旁 tequila-portable.txt、vodka-portable.txt、launcher-config.json 任一文件存在即启用便携。本操作按官方方式开启并整理配置与缓存路径（不新增 MOD 路径字段）。",
+            "开启 Tequila 便携模式",
+            "把配置、数据与缓存集中到 Tequila 自己的目录。原 AppData 配置保持不动，可随时关闭便携。",
         ),
         IsolationKind::TequilaPortableDisable => (
-            "彻底退出 Tequila 便携：三个官方触发文件一并移入备份目录",
-            "Tequila 只要看到 tequila-portable.txt / vodka-portable.txt / launcher-config.json 里任一文件就仍是便携，因此关闭会把存在的全部移到备份目录，绝不只删一个留下隐患。",
+            "关闭 Tequila 便携模式",
+            "把本地配置与全部便携触发文件移入备份目录，恢复读取 AppData；备份可随时找回。",
         ),
     }
 }
@@ -507,9 +538,10 @@ pub fn draw_isolation_modal(ctx: &egui::Context, app: &mut CityKitApp, p: &Palet
                             ui.vertical(|ui| {
                                 let colw = ui.available_width().min(630.0); ui.set_max_width(colw); ui.set_width(colw);
                                 let sz = modal.preview.copy_data_bytes;
-                                let too_big = sz > crate::isolation::MAX_AUTO_COPY_DATA_BYTES && sz > 0;
+                                let too_big = modal.preview_ready && sz > crate::isolation::MAX_AUTO_COPY_DATA_BYTES && sz > 0;
                                 let mut c1 = modal.options.copy_data_to_vc;
-                                ui.add_enabled(!too_big, egui::Checkbox::new(&mut c1, RichText::new(format!("迁移现有 data（存档与本地设置）副本到 VC 目录（{}）", crate::isolation::fmt_mb(sz))).size(12.5).strong().color(p.text)));
+                                let sz_txt = if modal.preview_ready { crate::isolation::fmt_mb(sz) } else { "正在计算…".to_string() };
+                                ui.add_enabled(!too_big, egui::Checkbox::new(&mut c1, RichText::new(format!("迁移现有 data（存档与本地设置）副本到 VC 目录（{sz_txt}）")).size(12.5).strong().color(p.text)));
                                 ui.label(RichText::new("复制后两边已有存档一致、之后各自独立；源 data 原样保留。超过 512 MB 时禁用自动复制。").size(11.0).color(p.t3));
                                 if c1 != modal.options.copy_data_to_vc { modal.options.copy_data_to_vc = c1; options_changed = true; }
                                 ui.add_space(8.0);
@@ -535,16 +567,41 @@ pub fn draw_isolation_modal(ctx: &egui::Context, app: &mut CityKitApp, p: &Palet
                                 let mut c = modal.options.point_cache_to_self;
                                 ui.checkbox(&mut c, RichText::new(format!("同时将配置中的 dataDir / cacheDir 指向 {lname} 自身目录下的 data 与 cache")).size(12.5).strong().color(p.text));
                                 ui.label(RichText::new(if modal.kind.is_tequila() {
-                                    "推荐保持勾选：你当前 Tequila 配置里 dataDir/cacheDir 是 AppData 绝对路径，若不重定向，开启便携后仍会往 AppData 写缓存。不搬移已有外部文件、不新增 MOD 路径字段。"
+                                    "推荐保持勾选：你当前 Tequila 配置里 dataDir/cacheDir 是 AppData 绝对路径，若不重定向，开启便携后仍会往 AppData 写缓存。不新增 MOD 路径字段。"
                                 } else {
-                                    "当前 VODKA 的 data / cache 已在其目录内时不会产生路径变化；外部已有大体积缓存文件不会被自动删除或搬移。"
+                                    "当前 VODKA 的 data / cache 已在其目录内时不会产生路径变化。"
                                 }).size(11.0).color(p.t3));
                                 if c != modal.options.point_cache_to_self { modal.options.point_cache_to_self = c; options_changed = true; }
+                                ui.add_space(8.0);
+                                let sz = modal.preview.copy_data_bytes;
+                                let too_big = modal.preview_ready && sz > crate::isolation::MAX_AUTO_COPY_DATA_BYTES && sz > 0;
+                                let can_copy = modal.options.point_cache_to_self && !too_big;
+                                let mut c2 = modal.options.copy_data_to_vc;
+                                let sz_txt = if modal.preview_ready { crate::isolation::fmt_mb(sz) } else { "正在计算…".to_string() };
+                                ui.add_enabled(can_copy, egui::Checkbox::new(&mut c2, RichText::new(format!("同时复制现有 data（存档与本地设置）副本到 {lname} 目录（{sz_txt}）")).size(12.5).strong().color(p.text)));
+                                ui.label(RichText::new(if !modal.options.point_cache_to_self {
+                                    "需先勾选上方 dataDir / cacheDir 指向自身目录；缓存 cache 不复制，将由启动器按需重建。"
+                                } else if too_big {
+                                    "源 data 超过 512 MB，已自动取消复制；可手动复制或保持不复制。"
+                                } else {
+                                    "复制后两边已有存档与本地设置一致、之后各自独立；原 data 目录原样保留，缓存 cache 不复制、按需重建。"
+                                }).size(11.0).color(p.t3));
+                                if c2 != modal.options.copy_data_to_vc { modal.options.copy_data_to_vc = c2; options_changed = true; }
                             });
                         });
                         ui.add_space(10.0);
                     }
 
+                    if modal.loading || !modal.preview_ready {
+                        ui.add_space(4.0);
+                        ui.horizontal(|ui| {
+                            ui.spinner();
+                            ui.label(RichText::new("正在后台计算配置差异与目录体积，请稍候…（界面可继续操作）").size(12.0).color(p.info));
+                        });
+                        ui.add_space(8.0);
+                    }
+
+                    if modal.preview_ready {
                     // 修改路径对照
                     if !modal.preview.path_diffs.is_empty() {
                         ui.label(RichText::new("配置路径变化（未列出的字段原样保留）").size(13.0).strong().color(p.text));
@@ -580,10 +637,10 @@ pub fn draw_isolation_modal(ctx: &egui::Context, app: &mut CityKitApp, p: &Palet
                         }
                     });
 
-                    // 警告列表
+                    // 警告列表（简短、面向确认的提示）
                     if !modal.preview.warnings.is_empty() {
                         ui.add_space(8.0);
-                        ui.label(RichText::new("注意事项（请逐条看一眼）").size(12.5).strong().color(p.warn));
+                        ui.label(RichText::new("注意事项").size(12.5).strong().color(p.warn));
                         egui::Frame::new().fill(p.warn_soft).corner_radius(CornerRadius::same(8)).inner_margin(egui::Margin::symmetric(12, 8)).show(ui, |ui| {
                             let colw = ui.available_width().min(630.0); ui.set_max_width(colw); ui.set_width(colw);
                             ui.vertical(|ui| {
@@ -594,6 +651,32 @@ pub fn draw_isolation_modal(ctx: &egui::Context, app: &mut CityKitApp, p: &Palet
                                 }
                             });
                         });
+                    }
+
+                    // 详细说明默认折叠：保留版本兼容性、回滚与技术边界说明，不干扰主确认流程
+                    if !modal.preview.detailed_notes.is_empty() {
+                        ui.add_space(8.0);
+                        let toggle_txt = if modal.details_open {
+                            "收起详细说明"
+                        } else {
+                            "查看详细说明（兼容性、回滚与技术细节）"
+                        };
+                        if widgets::ghost_button(ui, toggle_txt, p).clicked() {
+                            modal.details_open = !modal.details_open;
+                        }
+                        if modal.details_open {
+                            ui.add_space(4.0);
+                            egui::Frame::new().fill(p.card).corner_radius(CornerRadius::same(8)).inner_margin(egui::Margin::symmetric(12, 8)).show(ui, |ui| {
+                                let colw = ui.available_width().min(630.0); ui.set_max_width(colw); ui.set_width(colw);
+                                ui.vertical(|ui| {
+                                    let colw = ui.available_width().min(630.0); ui.set_max_width(colw); ui.set_width(colw);
+                                    for note in &modal.preview.detailed_notes {
+                                        ui.add(egui::Label::new(RichText::new(format!("• {}", note)).size(11.0).color(p.sub)).wrap());
+                                        ui.add_space(4.0);
+                                    }
+                                });
+                            });
+                        }
                     }
 
                     // 阻断项
@@ -611,6 +694,8 @@ pub fn draw_isolation_modal(ctx: &egui::Context, app: &mut CityKitApp, p: &Palet
                         });
                     }
 
+                    } // end preview_ready
+
                     ui.add_space(12.0);
                     ui.checkbox(
                         &mut modal.ack_checked,
@@ -619,7 +704,7 @@ pub fn draw_isolation_modal(ctx: &egui::Context, app: &mut CityKitApp, p: &Palet
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            let can_run = modal.ack_checked && modal.preview.blockers.is_empty();
+                            let can_run = modal.ack_checked && modal.preview_ready && modal.preview.blockers.is_empty();
                             if widgets::primary_button(ui, modal.kind.confirm_button_text(), p, can_run).clicked() {
                                 execute_now = true;
                             }
@@ -634,15 +719,19 @@ pub fn draw_isolation_modal(ctx: &egui::Context, app: &mut CityKitApp, p: &Palet
         });
 
     if options_changed {
-        modal.preview = build_isolation_preview(
+        modal.ack_checked = false;
+        modal.preview_ready = false;
+        modal.loading = true;
+        let b_root = modal.preview.backup_parent.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| modal.preview.backup_parent.clone());
+        modal.req_token = spawn_isolation_preview(
+            app.tx.clone(),
+            app.ctx.clone(),
             modal.kind,
             &modal.target_dir,
-            &appdata_roaming(),
-            &modal.preview.backup_parent.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| modal.preview.backup_parent.clone()),
-            modal.options.clone(),
-            &|name| crate::actions::is_process_running(name),
+            &b_root,
+            &modal.options,
         );
-        modal.ack_checked = false;
+        app.ctx.request_repaint();
     }
     if open_backup_dir {
         let _ = crate::actions::open_dir(&app.backups_root);
@@ -650,12 +739,14 @@ pub fn draw_isolation_modal(ctx: &egui::Context, app: &mut CityKitApp, p: &Palet
     if close_modal {
         return;
     }
-    if execute_now {
+    if execute_now && modal.preview_ready {
         let kind = modal.kind;
         let profile_id = kind.profile_id().to_string();
         let was_enable = kind.is_enable();
         let roaming = appdata_roaming();
-        match execute_isolation(&modal.preview, &roaming, &|n| crate::actions::is_process_running(n)) {
+        let proc_names = crate::actions::running_process_names_lower();
+        let check = |n: &str| proc_names.contains(&n.to_lowercase());
+        match execute_isolation(&modal.preview, &roaming, &check) {
             Ok(backup_dir) => {
                 let msg_head = match kind {
                     IsolationKind::VcIsolateEnable => "VC 共存隔离已开启",
@@ -677,15 +768,17 @@ pub fn draw_isolation_modal(ctx: &egui::Context, app: &mut CityKitApp, p: &Palet
             Err(e) => {
                 app.toast(format!("未执行成功：{e}"), app.pal().danger);
                 push_log(&app.logs, "ERROR", format!("隔离操作失败：{e}"));
-                modal.preview = build_isolation_preview(
+                modal.ack_checked = false;
+                modal.preview_ready = false;
+                modal.loading = true;
+                modal.req_token = spawn_isolation_preview(
+                    app.tx.clone(),
+                    app.ctx.clone(),
                     modal.kind,
                     &modal.target_dir,
-                    &roaming,
                     &app.backups_root,
-                    modal.options.clone(),
-                    &|n| crate::actions::is_process_running(n),
+                    &modal.options,
                 );
-                modal.ack_checked = false;
             }
         }
     }

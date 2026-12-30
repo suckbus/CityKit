@@ -10,7 +10,7 @@ members = [
 
 [package]
 name = "citykit"
-version = "1.1.0"
+version = "1.1.10"
 edition = "2021"
 authors = ["DDBirds"]
 description = "CityKit: Windows native launcher toolbox with runtime mirror acceleration, portable isolation, release notices and dry-run cleanup"

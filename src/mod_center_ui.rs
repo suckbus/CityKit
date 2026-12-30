@@ -92,6 +92,12 @@ pub fn draw_mods_page(app: &mut CityKitApp, ui: &mut egui::Ui) {
     ui.label(RichText::new("修改器").size(19.0).strong().color(p.text));
     ui.add_space(2.0);
     ui.label(RichText::new("左侧选择启动器即对应其修改器安装目标，也可在下方手动导入目录。更新只提示不自动覆盖，安装/重装时按所选来源下载。").size(12.0).color(p.sub));
+    ui.add_space(2.0);
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = Vec2::new(6.0, 2.0);
+        ui.label(RichText::new(format!("下载缓存目录：{}", app.settings.mod_cache_root_path().display())).size(11.0).color(p.t3));
+        ui.label(RichText::new("（可在「设置 → 修改器下载与缓存目录」自定义，后续重装/更新沿用该目录）").size(11.0).color(p.t3));
+    });
     if app.mod_center.op_busy {
         ui.add_space(3.0);
         ui.label(RichText::new(format!("后台任务进行中：{}", app.mod_center.busy_label)).size(11.5).color(p.warn));
@@ -291,12 +297,16 @@ fn kero_local_install(app: &CityKitApp, profile_id: &str, target: &Path) -> Opti
 fn draw_manual_import_row(ui: &mut egui::Ui, app: &mut CityKitApp, p: &Palette) {
     let mut do_import = false;
     let mut reset_cur = false;
+    let mut browse_dir = false;
     ui.horizontal(|ui| {
         ui.label(RichText::new("手动导入目录").size(12.5).strong().color(p.sub));
-        let avail = (ui.available_width() - 190.0).max(180.0);
-        let te = ui.add(egui::TextEdit::singleline(&mut app.mod_center.target_dir_input).desired_width(avail).hint_text("粘贴启动器或运行器目录路径（回车或点导入加入快速选择）"));
+        let avail = (ui.available_width() - 285.0).max(150.0);
+        let te = widgets::path_input(ui, &mut app.mod_center.target_dir_input, "粘贴或选择启动器/运行器目录", avail, p);
         if te.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
             do_import = true;
+        }
+        if widgets::secondary_button(ui, "选择目录…", p, true).clicked() {
+            browse_dir = true;
         }
         if widgets::secondary_button(ui, "导入目录", p, true).clicked() {
             do_import = true;
@@ -306,6 +316,15 @@ fn draw_manual_import_row(ui: &mut egui::Ui, app: &mut CityKitApp, p: &Palette) 
         }
     });
 
+    if browse_dir {
+        let cur = app.mod_center.target_dir_input.trim().to_string();
+        let start = if cur.is_empty() { None } else { Some(Path::new(&cur)) };
+        match crate::actions::pick_folder_dialog(start, "选择修改器目标目录") {
+            Ok(Some(dir)) => app.mod_center.target_dir_input = dir.display().to_string(),
+            Ok(None) => {}
+            Err(e) => app.toast(e, p.danger),
+        }
+    }
     if reset_cur {
         app.mod_center.target_dir_input = app.cur().install_dir.display().to_string();
     }
@@ -697,6 +716,7 @@ fn draw_install_modal(ctx: &egui::Context, app: &mut CityKitApp) {
         return;
     }
     let p = app.pal();
+    let mod_cache_display = app.settings.mod_cache_root_path().display().to_string();
     let app_rc = std::cell::RefCell::new(app);
 
     let do_precheck = std::cell::Cell::new(false);
@@ -707,6 +727,7 @@ fn draw_install_modal(ctx: &egui::Context, app: &mut CityKitApp) {
     let open_target_dir = std::cell::Cell::new(false);
     let open_backup_dir = std::cell::Cell::new(false);
     let copy_logs = std::cell::Cell::new(false);
+    let dialog_err: std::cell::Cell<Option<String>> = std::cell::Cell::new(None);
 
     let (title, target_s) = {
         let a = app_rc.borrow();
@@ -749,8 +770,17 @@ fn draw_install_modal(ctx: &egui::Context, app: &mut CityKitApp) {
                 ModStage::Config => {
                     section_caption(ui, "目标安装目录（选启动器 / 运行器所在文件夹，切勿选含 .rpf 的原始游戏数据目录）", &p);
                     ui.horizontal(|ui| {
-                        let avail = (ui.available_width() - 115.0).max(200.0);
-                        ui.add(egui::TextEdit::singleline(&mut m.target_input).desired_width(avail));
+                        let avail = (ui.available_width() - 196.0).max(160.0);
+                        widgets::path_input(ui, &mut m.target_input, "粘贴或选择修改器目标目录", avail, &p);
+                        if widgets::secondary_button(ui, "选择目录…", &p, true).clicked() {
+                            let cur = m.target_input.trim().to_string();
+                            let start = if cur.is_empty() { None } else { Some(Path::new(&cur)) };
+                            match crate::actions::pick_folder_dialog(start, "选择修改器安装目标目录") {
+                                Ok(Some(dir)) => m.target_input = dir.display().to_string(),
+                                Ok(None) => {}
+                                Err(e) => dialog_err.set(Some(e)),
+                            }
+                        }
                         if widgets::ghost_button(ui, "当前实例目录", &p).clicked() {
                             m.target_input = cur_dir_s.clone();
                         }
@@ -781,7 +811,19 @@ fn draw_install_modal(ctx: &egui::Context, app: &mut CityKitApp) {
                     }
                     ui.add_space(6.0);
                     if m.use_local_pkg {
-                        ui.add(egui::TextEdit::singleline(&mut m.local_pkg_input).desired_width(ui.available_width().max(150.0)).hint_text("本地官方 zip 路径，或解压后的包文件夹路径"));
+                        let row_w = (ui.available_width() - 96.0).max(150.0);
+                        ui.horizontal(|ui| {
+                            widgets::path_input(ui, &mut m.local_pkg_input, "本地官方 zip 路径，或解压后的包文件夹路径", row_w, &p);
+                            if widgets::secondary_button(ui, "选择目录…", &p, true).clicked() {
+                                let cur = m.local_pkg_input.trim().to_string();
+                                let start = if cur.is_empty() { None } else { Some(Path::new(&cur)) };
+                                match crate::actions::pick_folder_dialog(start, "选择修改器官方包目录") {
+                                    Ok(Some(dir)) => m.local_pkg_input = dir.display().to_string(),
+                                    Ok(None) => {}
+                                    Err(e) => dialog_err.set(Some(e)),
+                                }
+                            }
+                        });
                         let cand_pkgs: Vec<String> = all_local_pkgs.iter()
                             .filter(|(t, _)| *t == m.tool)
                             .map(|(_, p)| p.display().to_string())
@@ -804,7 +846,7 @@ fn draw_install_modal(ctx: &egui::Context, app: &mut CityKitApp) {
                         widgets::soft_banner(
                             ui,
                             "在线下载自动校验与安全缓存",
-                            &format!("走镜像 {} 加速（自动回退备用镜像或直连），强制核对官方 SHA256SUMS.txt，解压校验通过后缓存到 CityKitData\\mod-cache。同版本再次安装直接复用缓存。", mirror_s),
+                            &format!("走镜像 {} 加速（自动回退备用镜像或直连），强制核对官方 SHA256SUMS.txt，解压校验通过后缓存到 {}。同版本再次安装直接复用缓存。", mirror_s, mod_cache_display),
                             &p, p.info, p.info_soft,
                         );
                     }
@@ -1030,6 +1072,9 @@ fn draw_install_modal(ctx: &egui::Context, app: &mut CityKitApp) {
         },
     );
 
+    if let Some(e) = dialog_err.take() {
+        app_rc.borrow_mut().toast(e, p.danger);
+    }
     // Snapshot close intent inside a bounded borrow scope before any borrow_mut (P0 RefCell double-borrow fix)
     let install_close_action: Option<bool> = {
         let a = app_rc.borrow();
@@ -1097,6 +1142,7 @@ fn draw_uninstall_modal(ctx: &egui::Context, app: &mut CityKitApp) {
     let do_rebuild_kero = std::cell::Cell::new(false);
     let open_backup = std::cell::Cell::new(false);
     let copy_logs = std::cell::Cell::new(false);
+    let dialog_err: std::cell::Cell<Option<String>> = std::cell::Cell::new(None);
 
     let title = {
         let a = app_rc.borrow();
@@ -1147,8 +1193,17 @@ fn draw_uninstall_modal(ctx: &egui::Context, app: &mut CityKitApp) {
                         ui.add_space(3.0);
                     }
                     ui.horizontal(|ui| {
-                        let w = (ui.available_width() - 100.0).max(150.0);
-                        ui.add(egui::TextEdit::singleline(&mut u.add_target_input).desired_width(w).hint_text("手动粘贴要卸载的 Menyoo 目标目录路径..."));
+                        let w = (ui.available_width() - 196.0).max(150.0);
+                        widgets::path_input(ui, &mut u.add_target_input, "粘贴或选择要卸载的 Menyoo 目标目录", w, &p);
+                        if widgets::secondary_button(ui, "选择目录…", &p, true).clicked() {
+                            let cur = u.add_target_input.trim().to_string();
+                            let start = if cur.is_empty() { None } else { Some(Path::new(&cur)) };
+                            match crate::actions::pick_folder_dialog(start, "选择要卸载的 Menyoo 目录") {
+                                Ok(Some(dir)) => u.add_target_input = dir.display().to_string(),
+                                Ok(None) => {}
+                                Err(e) => dialog_err.set(Some(e)),
+                            }
+                        }
                         if widgets::secondary_button(ui, "添加目录", &p, true).clicked() {
                             do_add_target.set(true);
                         }
@@ -1163,19 +1218,47 @@ fn draw_uninstall_modal(ctx: &egui::Context, app: &mut CityKitApp) {
                     }
                     ui.add_space(4.0);
                     if u.use_local_pkg {
-                        if ui.add(egui::TextEdit::singleline(&mut u.local_pkg_input).desired_width(ui.available_width().max(150.0)).hint_text("本地 Menyoo 官方包目录（例如官方解压目录）或 zip 路径")).changed() {
-                            ack_dirty = true;
-                        }
+                        let w = (ui.available_width() - 96.0).max(150.0);
+                        ui.horizontal(|ui| {
+                            if widgets::path_input(ui, &mut u.local_pkg_input, "本地 Menyoo 官方包目录（例如官方解压目录）或 zip 路径", w, &p).changed() {
+                                ack_dirty = true;
+                            }
+                            if widgets::secondary_button(ui, "选择目录…", &p, true).clicked() {
+                                let cur = u.local_pkg_input.trim().to_string();
+                                let start = if cur.is_empty() { None } else { Some(Path::new(&cur)) };
+                                match crate::actions::pick_folder_dialog(start, "选择 Menyoo 官方包目录") {
+                                    Ok(Some(dir)) => {
+                                        u.local_pkg_input = dir.display().to_string();
+                                        ack_dirty = true;
+                                    }
+                                    Ok(None) => {}
+                                    Err(e) => dialog_err.set(Some(e)),
+                                }
+                            }
+                        });
                     } else {
                         ui.label(RichText::new("将优先使用已缓存的官方包；未缓存则从镜像下载官方 zip 并通过 SHA256SUMS 校验后再调用其中的 scripts/install.ps1 -Uninstall。").size(11.0).color(p.t3));
                     }
                 } else {
                     section_caption(ui, "要卸载的 Kerosene mods 目录", &p);
                     ui.horizontal(|ui| {
-                        let w = (ui.available_width() - 105.0).max(150.0);
-                        if ui.add(egui::TextEdit::singleline(&mut u.kero_path_input).desired_width(w)).changed() {
+                        let w = (ui.available_width() - 200.0).max(150.0);
+                        if widgets::path_input(ui, &mut u.kero_path_input, "粘贴或选择 Kerosene mods 目录", w, &p).changed() {
                             ack_dirty = true;
                             u.force_unknown_loader = false;
+                        }
+                        if widgets::secondary_button(ui, "选择目录…", &p, true).clicked() {
+                            let cur = u.kero_path_input.trim().to_string();
+                            let start = if cur.is_empty() { None } else { Some(Path::new(&cur)) };
+                            match crate::actions::pick_folder_dialog(start, "选择 Kerosene mods 目录") {
+                                Ok(Some(dir)) => {
+                                    u.kero_path_input = dir.display().to_string();
+                                    ack_dirty = true;
+                                    u.force_unknown_loader = false;
+                                }
+                                Ok(None) => {}
+                                Err(e) => dialog_err.set(Some(e)),
+                            }
                         }
                         if widgets::secondary_button(ui, "更新预览", &p, true).clicked() {
                             do_rebuild_kero.set(true);
@@ -1289,6 +1372,9 @@ fn draw_uninstall_modal(ctx: &egui::Context, app: &mut CityKitApp) {
         },
     );
 
+    if let Some(e) = dialog_err.take() {
+        app_rc.borrow_mut().toast(e, p.danger);
+    }
     let uninstall_close = {
         let a = app_rc.borrow();
         a.mod_center.uninstall_modal.as_ref().map(|u| !u.running && (close_x || close_modal.get())).unwrap_or(false)

@@ -232,7 +232,7 @@ fn draw_topbar(ctx: &egui::Context, app: &mut CityKitApp, p: &Palette) {
             let bottom_y = header_rect.bottom() - 0.5;
             ui.painter().line_segment([Pos2::new(header_rect.left(), bottom_y), Pos2::new(header_rect.right(), bottom_y)], Stroke::new(1.0_f32, widgets::rgba_tint(p.border, 60)));
 
-            ui.horizontal(|ui| {
+            ui.horizontal_centered(|ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
                 // Caption brand icon + clickable version badge -> Patch Notes (Argus style)
                 if let Some(tex) = &app.logo_tex {
@@ -611,16 +611,22 @@ fn draw_path_bar_if_open(ctx: &egui::Context, app: &mut CityKitApp, p: &Palette)
     let cur_id = app.cur().profile_id.clone();
     let mut close = false;
     let mut save_ok = false;
+    let mut browse = false;
     egui::Window::new("更换启动器安装目录")
-        .anchor(egui::Align2::CENTER_TOP, egui::Vec2::new(100.0, 70.0))
+        .anchor(egui::Align2::CENTER_TOP, egui::Vec2::new(0.0, 70.0))
         .collapsible(false)
         .resizable(false)
-        .default_width(560.0)
+        .min_width(620.0)
+        .max_width(620.0)
         .frame(egui::Frame::new().fill(p.panel).stroke(Stroke::new(1.0_f32, p.border)).corner_radius(CornerRadius::same(14)).inner_margin(egui::Margin::symmetric(18, 14)).shadow(egui::epaint::Shadow { offset: [0, 10], blur: 32, spread: 0, color: widgets::rgba_tint(Color32::BLACK, 100) }))
         .show(ctx, |ui| {
             ui.label(RichText::new("为该实例指定本地安装目录（只读验证，不修改任何文件）").size(12.5).color(p.sub));
             ui.add_space(8.0);
-            ui.add(egui::TextEdit::singleline(&mut app.path_edit).desired_width(f32::INFINITY).font(egui::TextStyle::Body));
+            let row_w = (ui.available_width() - 96.0).max(180.0);
+            ui.horizontal(|ui| {
+                widgets::path_input(ui, &mut app.path_edit, "例如 E:\\GameTools\\GTA VI Tools\\Vodka", row_w, p);
+                if widgets::secondary_button(ui, "选择目录…", p, true).clicked() { browse = true; }
+            });
             ui.add_space(8.0);
             ui.label(RichText::new("保存后会作为自定义路径优先匹配，并自动重扫运行库与目录体积。").size(11.5).color(p.t3));
             ui.add_space(10.0);
@@ -631,6 +637,15 @@ fn draw_path_bar_if_open(ctx: &egui::Context, app: &mut CityKitApp, p: &Palette)
                 });
             });
         });
+    if browse {
+        let cur = app.path_edit.trim().to_string();
+        let start = if cur.is_empty() { None } else { Some(std::path::Path::new(&cur)) };
+        match crate::actions::pick_folder_dialog(start, "选择启动器安装目录") {
+            Ok(Some(dir)) => app.path_edit = dir.display().to_string(),
+            Ok(None) => {}
+            Err(e) => app.toast(e, p.danger),
+        }
+    }
     if save_ok {
         let pb = PathBuf::from(app.path_edit.trim());
         if pb.is_dir() {

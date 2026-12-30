@@ -167,26 +167,10 @@ const VICTORY_BOGDY_PROFILE: LauncherProfile = LauncherProfile {
     runtime_mode: RuntimeMode::SelfManaged,
     release_page_url: "https://git.victorybogdy.com/victory-bogdy/victory-bogdy/releases",
     is_github_source: false,
-    source_host_note: "官方自建 git.victorybogdy.com（非 GitHub，镜像站不适用）",
+    source_host_note: "官方自建源已删除（上游停更）",
     zh_repo: Some("suckbus/Victory-Bogdy-zh-CN"),
     zh_builtin_note: None,
-    update_notice: "2.1.0+ 启动器自带 FSR/D3D12/SDL3 自动下载与 SHA-256 校验，本工具只提示不代管。",
-};
-
-const LARP_PROFILE: LauncherProfile = LauncherProfile {
-    kind: LauncherKind::Larp,
-    id: "larp",
-    name: "Larp",
-    exe_names: &["larp.exe", "larp-launcher.exe"],
-    launcher_exe_names: &["larp.exe", "larp-launcher.exe"],
-    profile_label: "Clancy 系自下载运行库",
-    runtime_mode: RuntimeMode::SelfManaged,
-    release_page_url: "",
-    is_github_source: false,
-    source_host_note: "未核实官方自动更新源（暂不自动检查）",
-    zh_repo: None,
-    zh_builtin_note: None,
-    update_notice: "首次启动会自行下载 DirectX 12 与 FSR，本工具不重复注入。",
+    update_notice: "Victory Bogdy 上游仓库已删除，项目已停更；CityKit 不再查询其版本，已安装版本仍可正常使用。",
 };
 
 const SUSPECT_PROFILE: LauncherProfile = LauncherProfile {
@@ -205,8 +189,10 @@ const SUSPECT_PROFILE: LauncherProfile = LauncherProfile {
     update_notice: "更新顺序：先更新启动器，再到启动器 Library → Versions 更新 Native 引擎（新启动器与旧 Native 版本绑定）。Classic 大包无需解压，放启动器旁后在 Library → Versions 点 Add local ZIP 导入。运行库由启动器 Graphics → DLSS and FSR files 页自管。",
 };
 
-/// Returns all 9 profiles in a stable order: Vodka, Tequila, VodkaContinued,
-/// LarpMoreBetter, LarpCity, Darner, VictoryBogdy, Larp, Suspect.
+/// Returns all 8 active profiles in a stable order: Vodka, Tequila, VodkaContinued,
+/// LarpMoreBetter, LarpCity, Darner, VictoryBogdy, Suspect.
+/// 旧版独立的 `larp` 档位已移除（`Larp` 文件夹实际是 LarpCity 的安装目录）。
+/// `is_discontinued` 标记上游已删库/停更的启动器，不再做更新查询。
 pub fn all_profiles() -> Vec<LauncherProfile> {
     vec![
         VODKA_PROFILE,
@@ -216,9 +202,13 @@ pub fn all_profiles() -> Vec<LauncherProfile> {
         LARP_CITY_PROFILE,
         DARNER_PROFILE,
         VICTORY_BOGDY_PROFILE,
-        LARP_PROFILE,
         SUSPECT_PROFILE,
     ]
+}
+
+/// 上游仓库已删除或明确停更的启动器：不进行网络版本查询，界面显示「停更」。
+pub fn is_discontinued(profile_id: &str) -> bool {
+    matches!(profile_id.trim().to_ascii_lowercase().as_str(), "vodka" | "victory")
 }
 
 pub fn profile_by_id(id: &str) -> Option<LauncherProfile> {
@@ -233,7 +223,8 @@ pub fn profile_by_id(id: &str) -> Option<LauncherProfile> {
         "larpcity" | "larp-city" | "larp_city" => "larpcity",
         "darner" => "darner",
         "victory" | "victory-bogdy" | "victory_bogdy" | "victorybogdy" => "victory",
-        "larp" => "larp",
+        // 旧版独立的 larp 档位已合并进 LarpCity（Larp 文件夹是 LarpCity 的目录）
+        "larp" => "larpcity",
         "suspect" => "suspect",
         _ => return None,
     };
@@ -250,7 +241,6 @@ const DETECT_ORDER: &[LauncherKind] = &[
     LauncherKind::LarpCity,
     LauncherKind::VictoryBogdy,
     LauncherKind::Darner,
-    LauncherKind::Larp,
 ];
 
 /// Detects which launcher lives in `dir` by checking known executable names on disk
@@ -459,7 +449,7 @@ mod tests {
     #[test]
     fn profiles_count_and_order() {
         let profiles = all_profiles();
-        assert_eq!(profiles.len(), 9);
+        assert_eq!(profiles.len(), 8);
         let ids: Vec<&str> = profiles.iter().map(|p| p.id).collect();
         assert_eq!(
             ids,
@@ -471,7 +461,6 @@ mod tests {
                 "larpcity",
                 "darner",
                 "victory",
-                "larp",
                 "suspect",
             ]
         );
@@ -486,10 +475,19 @@ mod tests {
                 LauncherKind::LarpCity,
                 LauncherKind::Darner,
                 LauncherKind::VictoryBogdy,
-                LauncherKind::Larp,
                 LauncherKind::Suspect,
             ]
         );
+        // 旧版独立 Larp 档位不再出现在列表中
+        assert!(profiles.iter().all(|p| p.id != "larp" && p.name != "Larp"));
+    }
+
+    #[test]
+    fn discontinued_flags() {
+        assert!(is_discontinued("vodka"));
+        assert!(is_discontinued("victory"));
+        assert!(!is_discontinued("vodka-continued"));
+        assert!(!is_discontinued("larpcity"));
     }
 
     #[test]
@@ -503,7 +501,6 @@ mod tests {
             ("larpcity", Some("suckbus/larpcity-launcher-zh")),
             ("darner", None),
             ("victory", Some("suckbus/Victory-Bogdy-zh-CN")),
-            ("larp", None),
             ("suspect", None),
         ];
         for (profile, (id, repo)) in profiles.iter().zip(expected.iter()) {
@@ -561,6 +558,8 @@ mod tests {
         );
         assert_eq!(profile_by_id("victory").unwrap().kind, LauncherKind::VictoryBogdy);
         assert_eq!(profile_by_id("larpcity").unwrap().kind, LauncherKind::LarpCity);
+        // 旧别名 larp 归一为 LarpCity
+        assert_eq!(profile_by_id("larp").unwrap().id, "larpcity");
         assert_eq!(profile_by_id("suspect").unwrap().kind, LauncherKind::Suspect);
         assert!(profile_by_id("unknown").is_none());
     }

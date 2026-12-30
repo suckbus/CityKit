@@ -308,11 +308,12 @@ fn test_local_reuse_precedes_unreachable_network() {
     let cache = tmp.path.join("cache");
     let donor = tmp.path.join("donor");
     fs::create_dir_all(&root).unwrap();
-    fs::create_dir_all(donor.join("sub").join("deep")).unwrap();
+    fs::create_dir_all(donor.join("reuse")).unwrap();
 
     let payload = b"identical-local-donor-content";
     let sha = sha256_hex(payload);
-    fs::write(donor.join("sub").join("deep").join("LOCAL.DLL"), payload).unwrap();
+    // 本地复用按目标相对路径匹配（例如运行库目录下的 dlss/xxx.dll），避免不同目录同名文件串用
+    fs::write(donor.join("reuse").join("LOCAL.DLL"), payload).unwrap();
 
     let pkg = Package {
         id: "local-demo".into(),

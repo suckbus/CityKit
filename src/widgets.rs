@@ -8,6 +8,24 @@ pub fn rgba_tint(c: Color32, alpha: u8) -> Color32 {
     Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), alpha)
 }
 
+/// 统一的路径输入框：占位示例文字使用更淡的提示色，真实输入文字仍保持正常正文颜色。
+pub fn path_input(ui: &mut Ui, value: &mut String, hint: &str, width: f32, p: &Palette) -> Response {
+    let hint_color = mix(p.t3, p.card, if p.is_light { 0.42 } else { 0.22 });
+    ui.scope(|ui| {
+        // egui 的 hint_text 使用 weak_text_color()，由 override_text_color 派生；
+        // TextEdit 显式指定 text_color 后，已输入内容不会被提示色影响。
+        ui.visuals_mut().override_text_color = Some(hint_color);
+        ui.add(
+            egui::TextEdit::singleline(value)
+                .text_color(p.text)
+                .desired_width(width)
+                .min_size(egui::vec2(width, 28.0))
+                .hint_text(hint),
+        )
+    })
+    .inner
+}
+
 /// Rounded rectangle filled with a multi-stop horizontal gradient.
 pub fn gradient_rounded_rect(painter: &Painter, rect: Rect, radius: f32, stops: &[Color32]) {
     if stops.is_empty() || rect.width() <= 0.5 || rect.height() <= 0.5 {
@@ -266,12 +284,16 @@ pub fn theme_preview_card(ui: &mut Ui, kind: crate::theme::ThemeKind, selected: 
     ui.painter().rect_filled(side, CornerRadius { nw: 0, ne: 0, sw: 7, se: 0 }, pal.side);
     ui.painter().rect_filled(Rect::from_min_size(Pos2::new(side.left() + 5.0, side.top() + 8.0), Vec2::new(34.0, 10.0)), 4.0, pal.accent_soft);
     ui.painter().rect_filled(Rect::from_min_size(Pos2::new(side.left() + 9.0, side.top() + 11.5), Vec2::new(18.0, 3.0)), 1.5, pal.accent);
-    // Content cards inside mockup
+    // Content cards inside mockup（按卡片实际宽度伸缩，三列主题卡也保持铺满）
+    let content_left = win.left() + 52.0;
+    let content_right = win.right() - 10.0;
+    let mini_gap = 8.0;
+    let mini_w = ((content_right - content_left - mini_gap) / 2.0).max(60.0);
     for row in 0..2 {
         for col in 0..2 {
-            let cx = win.left() + 52.0 + col as f32 * 76.0;
+            let cx = content_left + col as f32 * (mini_w + mini_gap);
             let cy = win.top() + 26.0 + row as f32 * 28.0;
-            let cr = Rect::from_min_size(Pos2::new(cx, cy), Vec2::new(68.0, 22.0));
+            let cr = Rect::from_min_size(Pos2::new(cx, cy), Vec2::new(mini_w, 22.0));
             ui.painter().rect_filled(cr, 4.0, pal.panel);
             ui.painter().rect_stroke(cr, 4.0, Stroke::new(1.0_f32, pal.line_soft), StrokeKind::Inside);
             ui.painter().rect_filled(Rect::from_min_size(Pos2::new(cr.left() + 5.0, cr.top() + 5.0), Vec2::new(24.0, 4.0)), 2.0, pal.text);

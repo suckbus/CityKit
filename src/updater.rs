@@ -179,17 +179,54 @@ struct QueryJob {
     key: String,
     page: String,
     zh_repo: String,
-    is_vodka_stopped: bool,
+    is_stopped: bool,
+    stopped_note: &'static str,
+}
+
+fn stopped_note_for(id: &str) -> &'static str {
+    match id {
+        "vodka" => "官方已停更且原 GitHub 仓库目前返回 404，不执行自动检查",
+        "victory" => "Victory Bogdy 官方仓库已删除，上游已停更，不执行自动检查",
+        _ => "",
+    }
+}
+
+/// 上游 Release 标签规范化用于界面展示：去掉项目名前缀（如 `vodka-continued-1.1.4` → `1.1.4`），
+/// 保留错误/停更等状态文本与带 `-zh` 等后缀的标签原样。
+pub fn display_release_tag(tag: &str) -> String {
+    let t = tag.trim();
+    if t.is_empty() { return String::new(); }
+    if matches!(t, "停更" | "查询失败") { return t.to_string(); }
+    let lower = t.to_lowercase();
+    let prefixes = [
+        "vodka continued", "vodka-continued", "vodka_continued", "vodkacontinued",
+        "larpmorebetter", "larp-more-better", "larp_more_better", "lmb",
+        "larpcity", "larp-city", "larp_city",
+        "victory bogdy", "victory-bogdy", "victory_bogdy", "victorybogdy", "victory",
+        "tequila", "vodka", "suspect", "citykit",
+    ];
+    for p in prefixes {
+        if lower.starts_with(p) {
+            let rest = t[p.len()..].trim_start_matches(['-', '_', ' ', ':']);
+            if !rest.is_empty() && rest.chars().next().map(|c| c.is_ascii_digit()).unwrap_or(false) {
+                return rest.to_string();
+            }
+            if rest.len() > 1 && (rest.starts_with('v') || rest.starts_with('V')) && rest[1..].chars().next().map(|c| c.is_ascii_digit()).unwrap_or(false) {
+                return rest[1..].to_string();
+            }
+        }
+    }
+    t.to_string()
 }
 
 fn run_one_job(job: QueryJob, mirrors: Vec<String>) -> Vec<ReleaseInfo> {
     let mut out = Vec::new();
-    if job.is_vodka_stopped {
+    if job.is_stopped {
         out.push(ReleaseInfo {
             key: job.key.clone(),
             tag: "停更".into(),
             html_url: job.page.clone(),
-            note: "官方已停更且原 GitHub 仓库目前返回 404，不执行自动检查".into(),
+            note: job.stopped_note.to_string(),
         });
     } else if let Some(repo) = github_repo_from_release_page(&job.page) {
         match fetch_github_latest(&repo, &mirrors) {
@@ -215,16 +252,11 @@ fn run_one_job(job: QueryJob, mirrors: Vec<String>) -> Vec<ReleaseInfo> {
                 note: format!("上游最新 Release（{via}；仅提示，不自动下载）"),
             }),
             Err(e) => {
-                let is_vb = job.page.contains("victorybogdy.com");
                 out.push(ReleaseInfo {
                     key: job.key.clone(),
                     tag: "查询失败".into(),
                     html_url: job.page.clone(),
-                    note: if is_vb {
-                        "Victory Bogdy 官方接口已改为跳转 Discord 社区（上游返回 Moved / 社区页而非 Releases JSON），无法自动读取版本号；请直接点右侧「打开官网」核对最新版本。".to_string()
-                    } else {
-                        format!("自建 Gitea 源查询失败：{e}。可直接点右侧「打开官网」打开发布页核对。")
-                    },
+                    note: format!("自建源查询失败：{e}。可直接点右侧「打开官网」打开发布页核对。"),
                 });
             }
         }
@@ -260,17 +292,18 @@ pub fn spawn_update_check(
     let mirrors = clean_mirror_prefixes(&raw_mirrors);
     std::thread::spawn(move || {
         let jobs: Vec<QueryJob> = instances.into_iter().map(|(id, _name, page, zh_repo, _local)| QueryJob {
-            is_vodka_stopped: id == "vodka",
+            is_stopped: ck_profiles::is_discontinued(&id),
+            stopped_note: stopped_note_for(&id),
             key: id,
             page,
             zh_repo,
         }).collect();
         let expected_results: usize = jobs.iter().map(|j| {
-            (if j.is_vodka_stopped || !j.page.is_empty() { 1 } else { 0 }) + (if j.zh_repo.is_empty() { 0 } else { 1 })
+            (if j.is_stopped || !j.page.is_empty() { 1 } else { 0 }) + (if j.zh_repo.is_empty() { 0 } else { 1 })
         }).sum();
         let expected_keys: Vec<(String, String)> = jobs.iter().flat_map(|j| {
             let mut v = Vec::new();
-            if j.is_vodka_stopped || !j.page.is_empty() {
+            if j.is_stopped || !j.page.is_empty() {
                 v.push((j.key.clone(), j.page.clone()));
             }
             if !j.zh_repo.is_empty() {
@@ -374,5 +407,19 @@ mod updater_tests {
         let m = clean_mirror_prefixes(&["https://gh-proxy.com/".into(), "https://gh-proxy.com".into(), "bad".into(), "https://m2.example".into()]);
         assert_eq!(m, vec!["https://gh-proxy.com/".to_string(), "https://m2.example/".to_string()]);
         assert_eq!(mirror_wrap("https://gh-proxy.com/", "https://api.github.com/x"), "https://gh-proxy.com/https://api.github.com/x");
+    }
+
+    #[test]
+    fn display_tag_strips_project_prefix_only() {
+        assert_eq!(display_release_tag("vodka-continued-1.1.4"), "1.1.4");
+        assert_eq!(display_release_tag("Vodka Continued-1.1.4"), "1.1.4");
+        assert_eq!(display_release_tag("vodka-continued-v1.1.4"), "1.1.4");
+        assert_eq!(display_release_tag("tequila-1.0.0"), "1.0.0");
+        assert_eq!(display_release_tag("v3.2.0"), "v3.2.0");
+        assert_eq!(display_release_tag("v1.1.4-zh.1"), "v1.1.4-zh.1");
+        assert_eq!(display_release_tag("停更"), "停更");
+        assert_eq!(display_release_tag("查询失败"), "查询失败");
+        // 版本号本身不是项目前缀时不能误删开头数字
+        assert_eq!(display_release_tag("1.1.4"), "1.1.4");
     }
 }

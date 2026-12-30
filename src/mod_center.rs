@@ -235,7 +235,7 @@ impl ModCenter {
     }
 
     pub fn mod_cache_root() -> PathBuf {
-        crate::models::AppSettings::data_root().join("mod-cache")
+        crate::models::mod_cache_root_cached()
     }
 
     pub fn kero_work_dir() -> PathBuf {

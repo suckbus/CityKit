@@ -91,6 +91,7 @@ pub struct RtInstallRequest {
     pub ids: Vec<String>,
     pub kind_label: String,
     pub ack: bool,
+    pub force_redownload: bool,
 }
 
 pub struct UninstallConfirm {
@@ -205,6 +206,7 @@ pub struct CityKitApp {
     pub backups_dir_edit: String,
     pub backups_list: Vec<(String, u64)>,
     pub backups_loaded: bool,
+    pub backup_delete_target: Option<String>,
 
     pub mod_rows: HashMap<String, Vec<EntryRow>>,
     pub menyoo_cands: HashMap<String, Vec<MenyooCand>>,
@@ -226,6 +228,13 @@ pub struct CityKitApp {
     pub desktop_dont_ask_again: bool,
     pub path_edit: String,
     pub scan_roots_edit: String,
+    pub scan_setup_open: bool,
+    pub scan_setup_input: String,
+    pub scan_setup_msg: Option<String>,
+    pub auto_scan_running: bool,
+    pub auto_scan_from_setup: bool,
+    pub rescan_queued: bool,
+    pub mod_cache_dir_edit: String,
     pub toasts: Vec<(String, egui::Color32, Instant)>,
     pub tasks: Vec<BgTask>,
     pub task_fraction: HashMap<u64, f32>,
@@ -267,6 +276,10 @@ impl CityKitApp {
                 if let Some(list) = fonts.families.get_mut(&egui::FontFamily::Proportional) {
                     list.insert(0, "cjk-ui".into());
                 }
+                // 日志页等使用 Monospace；egui 默认等宽字体不含中文，追加 CJK 回退避免显示成方框字
+                if let Some(list) = fonts.families.get_mut(&egui::FontFamily::Monospace) {
+                    list.push("cjk-ui".into());
+                }
                 eprintln!("[CityKit] system CJK font loaded: {}", name);
             }
             None => {
@@ -278,6 +291,7 @@ impl CityKitApp {
         cc.egui_ctx.options_mut(|o| { o.zoom_with_keyboard = false; });
 
         let settings = AppSettings::load();
+        crate::models::set_mod_cache_root(settings.mod_cache_root_path());
         let theme = settings.theme;
         let pal = theme.palette();
         apply_theme_palette(&cc.egui_ctx, &pal, theme == ThemeKind::Light);
@@ -324,6 +338,13 @@ impl CityKitApp {
 
         let data_root = AppSettings::data_root();
         let scan_roots_edit = settings.scan_roots.join("\n");
+        let mod_cache_dir_edit = settings.mod_cache_dir.clone();
+        // 第一次打开（从未完成引导且没有任何扫描目录/自定义路径）时弹出目录引导；
+        // --first-run-setup 用于预览验收时强制显示该弹窗。
+        let first_run_needed = !settings.first_run_prompted
+            && settings.scan_roots.iter().all(|s| s.trim().is_empty())
+            && settings.custom_paths.is_empty();
+        let scan_setup_open = first_run_needed || std::env::args().any(|a| a == "--first-run-setup");
         let ctx = cc.egui_ctx.clone();
 
         let show_desktop_prompt = !settings.allow_desktop_launch && actions::running_from_desktop_root();
@@ -377,6 +398,7 @@ impl CityKitApp {
             backups_dir_edit: initial_backups_edit,
             backups_list: Vec::new(),
             backups_loaded: false,
+            backup_delete_target: None,
             mod_rows: HashMap::new(),
             menyoo_cands: HashMap::new(),
             kero_wizard: None,
@@ -396,6 +418,13 @@ impl CityKitApp {
             desktop_dont_ask_again: false,
             path_edit: String::new(),
             scan_roots_edit,
+            scan_setup_open,
+            scan_setup_input: String::new(),
+            scan_setup_msg: None,
+            auto_scan_running: false,
+            auto_scan_from_setup: false,
+            rescan_queued: false,
+            mod_cache_dir_edit,
             toasts: Vec::new(),
             tasks: Vec::new(),
             task_fraction: HashMap::new(),
@@ -419,7 +448,7 @@ impl CityKitApp {
             if app.settings.last_patch_notes_version != cur_ver {
                 app.settings.last_patch_notes_version = cur_ver.to_string();
                 let _ = app.settings.save();
-                if !qa_args { app.patch_notes_open = true; }
+                if !qa_args && !app.scan_setup_open { app.patch_notes_open = true; }
             }
             if std::env::args().any(|a| a == "--patch-notes") { app.patch_notes_open = true; }
             if std::env::args().any(|a| a == "--sponsor") { app.open_sponsor_modal(); }
@@ -654,10 +683,72 @@ impl CityKitApp {
 
     pub fn start_scan(&mut self) {
         self.iso_card_cache.dirty = true;
-        if self.scanning { return; }
+        if self.scanning { self.rescan_queued = true; return; }
         self.scanning = true;
         crate::scanner::spawn_full_scan(self.settings.clone(), self.tx.clone(), self.logs.clone(), self.ctx.clone());
         self.ctx.request_repaint();
+    }
+
+    /// 首次启动引导：使用用户输入的目录作为扫描根目录并开始扫描。
+    pub fn apply_first_run_dir(&mut self, raw: &str) -> Result<(), String> {
+        let cleaned = raw.trim().trim_matches('"').trim();
+        if cleaned.is_empty() {
+            return Err("请先输入存放启动器的目录".into());
+        }
+        let p = PathBuf::from(cleaned);
+        if !p.is_dir() {
+            return Err(format!("目录不存在或不是文件夹：{}", p.display()));
+        }
+        self.settings.scan_roots = vec![p.display().to_string()];
+        self.settings.first_run_prompted = true;
+        self.settings.save()?;
+        self.scan_roots_edit = self.settings.scan_roots.join("\n");
+        self.scan_setup_open = false;
+        self.scan_setup_msg = None;
+        self.start_scan();
+        Ok(())
+    }
+
+    pub fn dismiss_first_run_setup(&mut self) {
+        self.scan_setup_open = false;
+        self.scan_setup_msg = None;
+        self.settings.first_run_prompted = true;
+        let _ = self.settings.save();
+    }
+
+    /// 自动查找本机启动器目录（后台执行，结果由 BgMsg::AutoScanDone 回传）。
+    pub fn start_auto_scan(&mut self, from_setup: bool) {
+        if self.auto_scan_running {
+            return;
+        }
+        self.auto_scan_running = true;
+        self.auto_scan_from_setup = from_setup;
+        self.scan_setup_msg = None;
+        crate::scanner::spawn_auto_scan(self.tx.clone(), self.logs.clone(), self.ctx.clone(), from_setup);
+        self.ctx.request_repaint();
+    }
+
+    pub fn save_mod_cache_dir_edit(&mut self) -> Result<(), String> {
+        let cleaned = self.mod_cache_dir_edit.trim().trim_matches('"').trim().to_string();
+        if cleaned.is_empty() {
+            self.settings.mod_cache_dir.clear();
+        } else {
+            let p = PathBuf::from(&cleaned);
+            std::fs::create_dir_all(&p).map_err(|e| format!("无法创建修改器缓存目录 {}：{e}", p.display()))?;
+            self.settings.mod_cache_dir = p.display().to_string();
+        }
+        self.settings.save()?;
+        crate::models::set_mod_cache_root(self.settings.mod_cache_root_path());
+        self.mod_cache_dir_edit = self.settings.mod_cache_dir.clone();
+        Ok(())
+    }
+
+    pub fn reset_mod_cache_dir(&mut self) -> Result<(), String> {
+        self.mod_cache_dir_edit.clear();
+        self.settings.mod_cache_dir.clear();
+        self.settings.save()?;
+        crate::models::set_mod_cache_root(self.settings.mod_cache_root_path());
+        Ok(())
     }
 
     pub fn trigger_runtime_scan(&mut self, profile_id: &str, root: &Path) {
@@ -708,24 +799,8 @@ impl CityKitApp {
         self.ctx.request_repaint();
     }
 
-    pub fn spawn_rt_install(&mut self, profile_id: &str, root: &Path, ids: Vec<String>) {
+    pub fn spawn_rt_install(&mut self, profile_id: &str, root: &Path, ids: Vec<String>, force_redownload: bool) {
         if ids.is_empty() || root.as_os_str().is_empty() { return; }
-        // Block before downloading/writing when related launcher or game processes are running.
-        {
-            let mut watched: Vec<&str> = crate::isolation::WATCHED_PROCESSES.to_vec();
-            for n in crate::isolation::TEQUILA_WATCHED_PROCESSES {
-                if !watched.iter().any(|w| w.eq_ignore_ascii_case(n)) { watched.push(*n); }
-            }
-            let running: Vec<&str> = watched.into_iter().filter(|n| crate::actions::is_process_running(n)).collect();
-            if !running.is_empty() {
-                let names = running.join("、");
-                let msg = format!("检测到相关程序正在运行（{names}），请先手动退出后再安装运行库。");
-                push_log(&self.logs, "WARN", format!("运行库安装被进程检测阻断：{names}"));
-                let warn_c = self.pal().warn;
-                self.toast(msg, warn_c);
-                return;
-            }
-        }
         let rt_key = self.rt_key_for(profile_id).unwrap_or("vodka").to_string();
         let ck = cache_key(profile_id, root);
         let total_bytes_hint: u64 = ids.iter().map(|id| {
@@ -768,15 +843,37 @@ impl CityKitApp {
         let ctx = self.ctx.clone();
         let root_buf = root.to_path_buf();
         let profile_owned = profile_id.to_string();
+        let _ = total_bytes_hint;
         push_log(&self.logs, "INFO", format!("开始运行库安装任务 #{id}，目录 {}，镜像 {}", root.display(), proxy));
 
         std::thread::spawn(move || {
+            // 进程检测、donor 索引扫描等准备工作全部放在后台线程，点击确认后界面立刻返回
+            {
+                let running_lower = crate::actions::running_process_names_lower();
+                let mut watched: Vec<&str> = crate::isolation::WATCHED_PROCESSES.to_vec();
+                for n in crate::isolation::TEQUILA_WATCHED_PROCESSES {
+                    if !watched.iter().any(|w| w.eq_ignore_ascii_case(n)) { watched.push(*n); }
+                }
+                let running: Vec<&str> = watched.into_iter().filter(|n| running_lower.contains(&n.to_ascii_lowercase())).collect();
+                if !running.is_empty() {
+                    let names = running.join("、");
+                    let msg = format!("检测到相关程序正在运行（{names}），请先手动退出后再安装运行库。");
+                    push_log(&logs, "WARN", format!("运行库安装被进程检测阻断：{names}"));
+                    let _ = tx.send(BgMsg::RtScanCancel(cache_key(&profile_owned, &root_buf)));
+                    let _ = tx.send(BgMsg::TaskDone { id, ok: false, message: msg });
+                    ctx.request_repaint();
+                    return;
+                }
+            }
             let n = pkgs.len();
             let mut ok_count = 0usize;
             let mut fail_notes: Vec<String> = Vec::new();
-            
             let pkg_weights: Vec<u64> = pkgs.iter().map(|p| (p.members.len() as u64).max(1)).collect();
-            
+            // 整批安装只构建一次 donor 索引（后台线程），避免在 UI 线程递归扫描造成点击后卡顿
+            let donor_index = donors.as_ref().map(|d| ck_runtimes::LocalDonorIndex::build(d, &root_buf));
+            // 整批共享镜像健康状态：连续失败的线路会被排到候选末尾，避免每个包反复切换耗时
+            let batch_state = ck_runtimes::BatchDownloadState::new();
+            let mut consecutive_fail = 0usize;
 
             for (i, pkg) in pkgs.iter().enumerate() {
                 if cancel_thread.load(Ordering::Relaxed) {
@@ -801,38 +898,60 @@ impl CityKitApp {
                     let est_done = (((i as f64 + frac_in_pkg) / n.max(1) as f64) * 1000.0) as u64;
                     let pct = (est_done as f64 / 10.0).min(100.0);
                     let short_mirror = prog.mirror_label.chars().take(28).collect::<String>();
-                    let label = format!("{} · {} · {} · {}%", pkg_name, prog.stage, short_mirror, pct.round() as u32);
+                    let stage_cn = match prog.stage.as_str() {
+                        "download" => "下载中",
+                        "verify" => "校验中",
+                        "extract" => "安装中",
+                        "local-copy" => "本地复制",
+                        "cache-reuse" => "复用压缩包缓存",
+                        "retry" => "重建连接重试",
+                        other => other,
+                    };
+                    let label = format!("{} · {} · {} · {}%", pkg_name, stage_cn, short_mirror, pct.round() as u32);
                     let _ = tx.send(BgMsg::TaskBytes(id, est_done, 1000, label));
                     ctx.request_repaint();
                 };
-                let res = ck_runtimes::download_and_install_with_progress(
+                let res = ck_runtimes::download_and_install_with_progress_indexed(
                     &root_buf, pkg, &proxy, &fallbacks, &cache_dir,
-                    &cancel_thread, donors.as_deref(), &cb,
+                    &cancel_thread, donors.as_deref(), donor_index.as_ref(), None, false, force_redownload, Some(&batch_state), &cb,
                 );
                 match res {
                     Ok(_) => {
                         ok_count += 1;
-                        
+                        consecutive_fail = 0;
                         push_log(&logs, "INFO", format!("[{id}] 完成包 {pkg_id}（{pkg_name}）"));
                     }
                     Err(e) => {
+                        consecutive_fail += 1;
                         push_log(&logs, "WARN", format!("[{id}] 包 {pkg_id} 未完成：{e}"));
                         fail_notes.push(format!("{pkg_name}: {e}"));
                         if cancel_thread.load(Ordering::Relaxed) { break; }
+                        if consecutive_fail >= 2 {
+                            let stop_msg = "连续 2 个运行库包全部线路失败，已停止后续下载；请检查网络或在设置中更换镜像后重试".to_string();
+                            push_log(&logs, "WARN", format!("[{id}] {stop_msg}"));
+                            fail_notes.push(stop_msg);
+                            break;
+                        }
                     }
                 }
             }
-            let statuses = ck_runtimes::scan_root(&root_buf, &profile_owned);
-            let _ = tx.send(BgMsg::RtDone(cache_key(&profile_owned, &root_buf), root_buf.clone(), statuses));
             let (ok, msg) = if fail_notes.is_empty() && ok_count == n {
-                (true, format!("{ok_count}/{n} 个运行库包已安装并重新校验哈希"))
+                (true, format!("{ok_count}/{n} 个运行库包已安装，后台校验中"))
             } else if ok_count > 0 {
-                (true, format!("部分完成：成功 {ok_count}/{n}，失败 {} 项（查看日志详情）", fail_notes.len()))
+                (true, format!("部分完成：成功 {ok_count}/{n}，失败 {} 项（查看日志详情，后台校验中）", fail_notes.len()))
             } else {
                 (false, format!("未完成安装：{}", fail_notes.first().cloned().unwrap_or_else(|| "已取消".into())))
             };
             let _ = tx.send(BgMsg::TaskProgress(id, msg.clone()));
             let _ = tx.send(BgMsg::TaskDone { id, ok, message: msg });
+            ctx.request_repaint();
+            // 安装任务已结束；SHA-256 全量校验放到后台继续执行，完成后更新运行库状态
+            if ok_count > 0 {
+                let statuses = ck_runtimes::scan_root(&root_buf, &profile_owned);
+                let _ = tx.send(BgMsg::RtDone(cache_key(&profile_owned, &root_buf), root_buf.clone(), statuses));
+            } else {
+                let _ = tx.send(BgMsg::RtScanCancel(cache_key(&profile_owned, &root_buf)));
+            }
             ctx.request_repaint();
         });
     }
@@ -1140,6 +1259,43 @@ impl CityKitApp {
         self.backups_loaded = true;
     }
 
+    /// 删除备份目录下的单个条目。名称必须来自备份列表的根级子项，
+    /// 遇到符号链接/联接点只移除链接本身，绝不穿透删除目标内容。
+    pub fn delete_backup_entry(&mut self, name: &str) -> Result<(), String> {
+        if name.is_empty() || name == "." || name == ".." || name.contains(['/', '\\']) {
+            return Err("非法的备份名称".to_string());
+        }
+        let path = self.backups_root.join(name);
+        let md = std::fs::symlink_metadata(&path)
+            .map_err(|e| format!("备份条目不存在或无法访问 {}：{}", path.display(), e))?;
+        let ftype = md.file_type();
+        let is_reparse = {
+            #[cfg(windows)]
+            {
+                use std::os::windows::fs::MetadataExt;
+                md.file_attributes() & 0x400 != 0
+            }
+            #[cfg(not(windows))]
+            {
+                ftype.is_symlink()
+            }
+        };
+        if ftype.is_symlink() || is_reparse {
+            if md.is_dir() {
+                std::fs::remove_dir(&path).map_err(|e| format!("移除目录链接失败 {}：{}", path.display(), e))?;
+            } else {
+                std::fs::remove_file(&path).map_err(|e| format!("移除文件链接失败 {}：{}", path.display(), e))?;
+            }
+        } else if ftype.is_dir() {
+            std::fs::remove_dir_all(&path).map_err(|e| format!("删除备份目录失败 {}：{}", path.display(), e))?;
+        } else {
+            std::fs::remove_file(&path).map_err(|e| format!("删除备份文件失败 {}：{}", path.display(), e))?;
+        }
+        crate::models::push_log(&self.logs, "INFO", format!("已删除备份：{}", path.display()));
+        self.refresh_backups_list();
+        Ok(())
+    }
+
     pub fn refresh_mod_cache(&mut self, profile_id: &str, root: &Path) {
         if root.as_os_str().is_empty() { return; }
         let ck = cache_key(profile_id, root);
@@ -1286,6 +1442,38 @@ impl CityKitApp {
                     if !self.instances.iter().any(|i| i.profile_id == self.selected_id) {
                         if let Some(first) = self.instances.first() { self.selected_id = first.profile_id.clone(); }
                     }
+                    if self.rescan_queued {
+                        self.rescan_queued = false;
+                        self.start_scan();
+                    }
+                    self.ctx.request_repaint();
+                }
+                BgMsg::AutoScanDone { roots, found, from_setup } => {
+                    self.auto_scan_running = false;
+                    if roots.is_empty() {
+                        let msg = "未自动找到启动器目录。请手动输入存放启动器的上级目录（例如 E:\\GameTools\\GTA VI Tools）。".to_string();
+                        if from_setup || self.scan_setup_open { self.scan_setup_msg = Some(msg.clone()); }
+                        self.toast(msg, self.pal().warn);
+                    } else if from_setup {
+                        self.settings.scan_roots = roots.clone();
+                        self.settings.first_run_prompted = true;
+                        let _ = self.settings.save();
+                        self.scan_roots_edit = roots.join("\n");
+                        self.scan_setup_open = false;
+                        self.scan_setup_msg = None;
+                        self.start_scan();
+                        self.toast(format!("已自动找到 {} 类启动器，扫描根目录已保存：{}", found, roots.join("；")), self.pal().ok);
+                    } else {
+                        for r in &roots {
+                            if !self.settings.scan_roots.iter().any(|x| x.eq_ignore_ascii_case(r)) {
+                                self.settings.scan_roots.push(r.clone());
+                            }
+                        }
+                        let _ = self.settings.save();
+                        self.scan_roots_edit = self.settings.scan_roots.join("\n");
+                        self.start_scan();
+                        self.toast(format!("自动扫描找到 {} 类启动器，已更新扫描根目录（{} 个）", found, roots.len()), self.pal().ok);
+                    }
                     self.ctx.request_repaint();
                 }
                 BgMsg::IconsReady(imgs) => {
@@ -1293,6 +1481,10 @@ impl CityKitApp {
                         let tex = self.ctx.load_texture(format!("icon-live-{pid}"), ci, egui::TextureOptions::LINEAR);
                         self.icons_tex.insert(pid, tex);
                     }
+                    self.ctx.request_repaint();
+                }
+                BgMsg::RtScanCancel(key) => {
+                    self.rt_scanning.remove(&key);
                     self.ctx.request_repaint();
                 }
                 BgMsg::RtDone(key, _root, statuses) => {
@@ -1363,6 +1555,36 @@ impl CityKitApp {
                     self.updates_checking = false;
                     for r in list { self.update_results.insert(r.key.clone(), r); }
                     push_log(&self.logs, "INFO", format!("更新/汉化提示查询完成：{} 条结果（仅提示，不自动下载）", self.update_results.len()));
+                    self.ctx.request_repaint();
+                }
+                BgMsg::IsolationPreviewDone { token, preview } => {
+                    let mut resubmit = false;
+                    if let Some(modal) = self.isolation_modal.as_mut() {
+                        if modal.req_token == token {
+                            modal.preview = preview;
+                            modal.preview_ready = true;
+                            modal.loading = false;
+                            // 与旧版打开时的行为保持一致：data 超过 512MB 时默认不自动复制
+                            if modal.kind.is_enable()
+                                && modal.options.point_cache_to_self
+                                && modal.preview.copy_data_bytes > crate::isolation::MAX_AUTO_COPY_DATA_BYTES
+                                && modal.options.copy_data_to_vc
+                            {
+                                modal.options.copy_data_to_vc = false;
+                                modal.preview_ready = false;
+                                modal.loading = true;
+                                resubmit = true;
+                            }
+                        }
+                    }
+                    if resubmit {
+                        if let Some(modal) = self.isolation_modal.as_mut() {
+                            let token2 = crate::isolation_ui::spawn_isolation_preview(
+                                self.tx.clone(), self.ctx.clone(), modal.kind, &modal.target_dir, &self.backups_root, &modal.options,
+                            );
+                            modal.req_token = token2;
+                        }
+                    }
                     self.ctx.request_repaint();
                 }
                 BgMsg::MirrorLatency(ms, ok, target) => {
@@ -1728,6 +1950,7 @@ fn initial_page_from_args() -> Page {
                 "mods" | "mod" => Page::Mods,
                 "uninstall" => Page::Uninstall,
                 "backups" | "backup" => Page::Backups,
+                "logs" | "log" => Page::Logs,
                 "settings" | "setting" => Page::Settings,
                 _ => Page::Overview,
             };

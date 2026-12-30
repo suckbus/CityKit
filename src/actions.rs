@@ -17,6 +17,91 @@ pub fn open_url(url: &str) {
     }
 }
 
+/// 打开 Windows 原生文件夹选择对话框。
+/// 返回 `Ok(Some(path))` 表示选中文件夹，`Ok(None)` 表示用户取消，`Err` 为系统对话框错误。
+/// 说明：使用现有 `windows` crate 的 IFileOpenDialog（不新增第三方依赖），在 UI 线程以模态方式运行。
+pub fn pick_folder_dialog(initial_dir: Option<&Path>, title: &str) -> Result<Option<std::path::PathBuf>, String> {
+    #[cfg(not(windows))]
+    {
+        let _ = (initial_dir, title);
+        return Ok(None);
+    }
+    #[cfg(windows)]
+    unsafe {
+        use std::os::windows::ffi::OsStrExt;
+        use windows::core::PCWSTR;
+        use windows::Win32::System::Com::{
+            CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_INPROC_SERVER,
+            COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE,
+        };
+        use windows::Win32::UI::Shell::{
+            FileOpenDialog, IFileOpenDialog, IShellItem, SHCreateItemFromParsingName,
+            FOS_FORCEFILESYSTEM, FOS_NOCHANGEDIR, FOS_PATHMUSTEXIST, FOS_PICKFOLDERS,
+            SIGDN_FILESYSPATH,
+        };
+        use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+
+        let hr = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+        let should_uninit = hr.is_ok();
+        let result = (|| -> Result<Option<std::path::PathBuf>, String> {
+            let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)
+                .map_err(|e| format!("无法创建文件夹选择窗口：{e}"))?;
+            let opts = dialog
+                .GetOptions()
+                .map_err(|e| format!("无法读取文件夹选择窗口选项：{e}"))?;
+            dialog
+                .SetOptions(opts | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST | FOS_NOCHANGEDIR)
+                .map_err(|e| format!("无法设置文件夹选择窗口选项：{e}"))?;
+
+            let title_w: Vec<u16> = title.encode_utf16().chain(Some(0)).collect();
+            let _ = dialog.SetTitle(PCWSTR(title_w.as_ptr()));
+
+            // 以当前输入路径（或最近存在的父目录）作为起始位置
+            if let Some(start) = initial_dir {
+                let mut cur = Some(start.to_path_buf());
+                while let Some(c) = cur {
+                    if c.is_dir() {
+                        let dir_w: Vec<u16> = c.as_os_str().encode_wide().chain(Some(0)).collect();
+                        if let Ok(item) = SHCreateItemFromParsingName::<_, _, IShellItem>(PCWSTR(dir_w.as_ptr()), None) {
+                            let _ = dialog.SetFolder(&item);
+                        }
+                        break;
+                    }
+                    cur = c.parent().map(|p| p.to_path_buf());
+                }
+            }
+
+            let owner = GetForegroundWindow();
+            match dialog.Show(owner) {
+                Ok(()) => {
+                    let item = dialog.GetResult().map_err(|e| format!("无法读取所选文件夹：{e}"))?;
+                    let name = item
+                        .GetDisplayName(SIGDN_FILESYSPATH)
+                        .map_err(|e| format!("无法获取所选文件夹路径：{e}"))?;
+                    let ptr = name.0;
+                    if ptr.is_null() {
+                        return Err("无法获取所选文件夹路径：返回空指针".to_string());
+                    }
+                    let mut len = 0usize;
+                    while *ptr.add(len) != 0 {
+                        len += 1;
+                    }
+                    let path_str = String::from_utf16_lossy(std::slice::from_raw_parts(ptr, len));
+                    CoTaskMemFree(Some(ptr as *const core::ffi::c_void));
+                    Ok(Some(std::path::PathBuf::from(path_str)))
+                }
+                // 用户点击取消或关闭对话框
+                Err(e) if e.code().0 == 0x800704C7u32 as i32 => Ok(None),
+                Err(e) => Err(format!("打开文件夹选择窗口失败：{e}")),
+            }
+        })();
+        if should_uninit {
+            CoUninitialize();
+        }
+        result
+    }
+}
+
 /// Open a directory in Explorer ONLY if it already exists. Never creates directories.
 pub fn open_dir(path: &Path) -> Result<(), String> {
     if !path.exists() || !path.is_dir() {
@@ -106,6 +191,48 @@ pub fn is_process_running(exe_name: &str) -> bool {
 #[cfg(not(windows))]
 pub fn is_process_running(_exe_name: &str) -> bool {
     false
+}
+
+/// 一次性获取当前所有进程名（小写集合）。需要同时检查多个进程名时使用，
+/// 避免对每个名字重复创建 Toolhelp32 快照（安全软件钩子下会明显卡顿）。
+#[cfg(windows)]
+pub fn running_process_names_lower() -> std::collections::HashSet<String> {
+    let mut out = std::collections::HashSet::new();
+    unsafe {
+        use windows::Win32::Foundation::CloseHandle;
+        use windows::Win32::System::Diagnostics::ToolHelp::{
+            CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
+            TH32CS_SNAPPROCESS,
+        };
+        let snap = match CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) {
+            Ok(h) => h,
+            Err(_) => return out,
+        };
+        let mut entry = PROCESSENTRY32W {
+            dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+        if Process32FirstW(snap, &mut entry).is_ok() {
+            loop {
+                let end = entry
+                    .szExeFile
+                    .iter()
+                    .position(|&c| c == 0)
+                    .unwrap_or(entry.szExeFile.len());
+                out.insert(String::from_utf16_lossy(&entry.szExeFile[..end]).to_lowercase());
+                if Process32NextW(snap, &mut entry).is_err() {
+                    break;
+                }
+            }
+        }
+        let _ = CloseHandle(snap);
+    }
+    out
+}
+
+#[cfg(not(windows))]
+pub fn running_process_names_lower() -> std::collections::HashSet<String> {
+    std::collections::HashSet::new()
 }
 
 /// Copy text to clipboard using arboard via egui ctx in UI layer; helper formats GitHub mirror URL.
