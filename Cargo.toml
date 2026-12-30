@@ -1,0 +1,58 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/ck-profiles",
+    "crates/ck-runtimes",
+    "crates/ck-uninstall",
+    "crates/ck-mods",
+]
+
+[package]
+name = "citykit"
+version = "1.0.0"
+edition = "2021"
+authors = ["DDBirds"]
+description = "CityKit: Windows native launcher toolbox with runtime mirror acceleration, portable isolation, release notices and dry-run cleanup"
+license = "GPL-3.0-only"
+repository = "https://github.com/suckbus/CityKit"
+readme = "README.md"
+publish = false
+build = "build.rs"
+
+[[bin]]
+name = "CityKit"
+path = "src/main.rs"
+
+[dependencies]
+ck-profiles = { path = "crates/ck-profiles" }
+ck-runtimes = { path = "crates/ck-runtimes" }
+ck-uninstall = { path = "crates/ck-uninstall" }
+ck-mods = { path = "crates/ck-mods" }
+eframe = { version = "0.31", default-features = false, features = ["default_fonts", "glow"] }
+egui = "0.31"
+image = { version = "0.25", default-features = false, features = ["png", "ico"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+ureq = { version = "2.12", default-features = false, features = ["tls", "native-certs"] }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.58", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Com",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_Threading",
+] }
+
+[build-dependencies]
+winres = "0.1"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

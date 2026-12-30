@@ -1,0 +1,21 @@
+/target
+/target*
+target-check/
+CityKitData/
+*.part
+*.ckpart
+*.ckpart-*
+*.pdb
+*.log
+*.tmp
+*.zip
+Thumbs.db
+.DS_Store
+.idea/
+.vscode/
+
+# Local development notes, review reports, scratch scripts and local mirror config
+/review/
+/reference/
+/tools/
+/.cargo/

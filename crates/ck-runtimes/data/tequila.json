@@ -1,0 +1,503 @@
+{
+  "profile": "tequila",
+  "sourceNote": "recompdev/tequila v1.0.0 tag launcher/src-tauri/src/runtimes.rs (15 packages, adapted 2026-12-30)",
+  "packages": [
+    {
+      "id": "agility",
+      "title": "Direct3D 12 Agility SDK 1.620.2",
+      "detail": "Microsoft’s Direct3D 12 runtime.",
+      "folder": "D3D12",
+      "group": "recommended",
+      "experimental": false,
+      "source": {
+        "kind": "archive",
+        "url": "https://api.nuget.org/v3-flatcontainer/microsoft.direct3d.d3d12/1.620.2/microsoft.direct3d.d3d12.1.620.2.nupkg",
+        "sha256": null
+      },
+      "members": [
+        {
+          "name": "D3D12Core.dll",
+          "in_archive": "build/native/bin/x64/D3D12Core.dll",
+          "sha256": "70a6d47d335b4a15180544c01a35b84474522a369dc582d85fe057313a3aeaa0",
+          "optional": false
+        },
+        {
+          "name": "LICENSE.txt",
+          "in_archive": "LICENSE.txt",
+          "sha256": "c30b054818f141f016901bbb6260069bed3bdb0ee30bbad52f389258ec1a50af",
+          "optional": false
+        }
+      ]
+    },
+    {
+      "id": "sdl",
+      "title": "SDL3 3.4.20",
+      "detail": "Window and controller support.",
+      "folder": "",
+      "group": "recommended",
+      "experimental": false,
+      "source": {
+        "kind": "archive",
+        "url": "https://github.com/libsdl-org/SDL/releases/download/release-3.4.20/SDL3-3.4.20-win32-x64.zip",
+        "sha256": null
+      },
+      "members": [
+        {
+          "name": "SDL3.dll",
+          "in_archive": "SDL3.dll",
+          "sha256": "66844f10251cc1c10619ed5d8e4e3224f564900ee6d69ba87d63de782addae40",
+          "optional": false
+        },
+        {
+          "name": "LICENSE.txt",
+          "in_archive": "LICENSE.txt",
+          "sha256": "1c040b8271b37e5076359f8fd54240e371114112924d2df81ef87c7d6a1dfdfd",
+          "optional": false
+        }
+      ]
+    },
+    {
+      "id": "dlss",
+      "title": "NVIDIA DLSS 310.9.16",
+      "detail": "DLSS upscaling for GeForce RTX.",
+      "folder": "dlss",
+      "group": "recommended",
+      "experimental": false,
+      "source": {
+        "kind": "files",
+        "base": "https://github.com/NVIDIA/DLSS/raw/9981c6350dc58c0ce21f024fd65e31e851c31689/lib/Windows_x86_64/rel"
+      },
+      "members": [
+        {
+          "name": "nvngx_dlss.dll",
+          "in_archive": "",
+          "sha256": "d00b5b0ab29c3ca101b70c3a5ecb3a01b7ef33766a3383a28a18623083e6123e",
+          "optional": false
+        }
+      ]
+    },
+    {
+      "id": "dlss-rr",
+      "title": "NVIDIA DLSS Ray Reconstruction 310.9.16",
+      "detail": "DLSS Ray Reconstruction denoiser (nvngx_dlssd.dll) for GeForce RTX.",
+      "folder": "dlss",
+      "group": "recommended",
+      "experimental": false,
+      "source": {
+        "kind": "files",
+        "base": "https://github.com/NVIDIA/DLSS/raw/9981c6350dc58c0ce21f024fd65e31e851c31689/lib/Windows_x86_64/rel"
+      },
+      "members": [
+        {
+          "name": "nvngx_dlssd.dll",
+          "in_archive": "",
+          "sha256": "b49435ae346f227feafe7bbe937d88277ea0ee7323975ec06488f377fdb46cee",
+          "optional": false
+        }
+      ]
+    },
+    {
+      "id": "dlss-latewarp",
+      "title": "NVIDIA Reflex 2 Frame Warp 310.7",
+      "detail": "Reduces camera input latency on RTX cards (optional).",
+      "folder": "dlss",
+      "group": "recommended",
+      "experimental": false,
+      "source": {
+        "kind": "files",
+        "base": "https://github.com/skuza-oss/vodka-runtimes/releases/download/latewarp-310.7"
+      },
+      "members": [
+        {
+          "name": "nvngx_latewarp.dll",
+          "in_archive": "",
+          "sha256": "4cd075c1602458f731480db39c8c84965fb15c36e77c5ecc3304a6c199a893d2",
+          "optional": false
+        }
+      ]
+    },
+    {
+      "id": "dlss-nr",
+      "title": "DLSS 5 Neural Rendering 310.9.16 (RTX 50, NVIDIA-signed)",
+      "detail": "Experimental",
+      "folder": "dlss",
+      "group": "optional",
+      "experimental": true,
+      "source": {
+        "kind": "archive",
+        "url": "https://github.com/ShyVortex/dlss-unlocked/releases/download/NR-v0.10.11/dlss-unlocked-standalone-NR-v0.10.11.zip",
+        "sha256": "ccdaeed76f8a1cf4247909b11635b79aa23a727012a7baf867c8b4796f7488e4"
+      },
+      "members": [
+        {
+          "name": "nvngx_dlssnr.dll",
+          "in_archive": "OptiScaler/streamline/nvngx_dlssnr.dll",
+          "sha256": "2bc19bc09a7b89dd44f73e2ac0108fcc586e2154bdd0830f242f4f040e28789f",
+          "optional": false
+        }
+      ]
+    },
+    {
+      "id": "dlss-nr-compat",
+      "title": "DLSS 5 Neural Rendering 310.9.16 (RTX 20/30/40, unsigned openNR)",
+      "detail": "Experimental",
+      "folder": "dlss-nr-compat",
+      "group": "optional",
+      "experimental": true,
+      "source": {
+        "kind": "archive",
+        "url": "https://github.com/ShyVortex/dlss-unlocked/releases/download/NR-v0.10.11/dlss-unlocked-standalone-NR-v0.10.11.zip",
+        "sha256": "ccdaeed76f8a1cf4247909b11635b79aa23a727012a7baf867c8b4796f7488e4"
+      },
+      "members": [
+        {
+          "name": "nvngx_dlssnr.dll",
+          "in_archive": "nvngx_dlssnr.dll",
+          "sha256": "cdfa6c1ec784867182164c7836f324f087b5c9f374d0c9fe46f54999feabf3ed",
+          "optional": false
+        }
+      ]
+    },
+    {
+      "id": "dlss-int8",
+      "title": "DLSS INT8 Accelerator 0.4.3-bugfix2",
+      "detail": "Hardware INT8 Tensor Core acceleration for DLSS SR & Ray Reconstruction on GeForce RTX 20/30 (sdli1995/dlssg_for_sm86).",
+      "folder": "dlss-int8",
+      "group": "recommended",
+      "experimental": false,
+      "source": {
+        "kind": "archive",
+        "url": "https://github.com/sdli1995/dlssg_for_sm86/releases/download/0.4.3-bugfix2/dlssg-release-0.4.3-bugfix2-x64.zip",
+        "sha256": "032735c063d372d52961ca4583d449fa2f800be74d5d6373da3ee9b574bc0860"
+      },
+      "members": [
+        {
+          "name": "dlssg_sm86.dll",
+          "in_archive": "version.dll",
+          "sha256": "898190fe1521027cd6b3a2a881a2558a993be7dbf9c94ec90c6128e36f634a56",
+          "optional": false
+        },
+        {
+          "name": "dlssg_sm86/backend/sm86_backend.dll",
+          "in_archive": "dlssg_sm86/backend/sm86_backend.dll",
+          "sha256": "2e73ff16db16cf75bd9aecfdbe918520c112db4595572602bab0be311e472fdb",
+          "optional": false
+        },
+        {
+          "name": "dlssg_sm86/kernels/fg_kernels.dll",
+          "in_archive": "dlssg_sm86/kernels/fg_kernels.dll",
+          "sha256": "1b98a185873edefbfac0fbc2874b1da85289b84c963d340f87c7cc5e7eaff7b3",
+          "optional": false
+        },
+        {
+          "name": "dlssg_sm86/xefg/xefg_kernels.dll",
+          "in_archive": "dlssg_sm86/xefg/xefg_kernels.dll",
+          "sha256": "00bf4d9a07ba9e855c9af2cdf76037c55ed14ab42a19e7f78917413ca846e73f",
+          "optional": true
+        },
+        {
+          "name": "dlssg_sm86/runtime/nvngx_dlssg.dll",
+          "in_archive": "dlssg_sm86/runtime/nvngx_dlssg.dll",
+          "sha256": "cadee1aa6db3907babdc3285da2aebc4553d92b89c38ba3eae8abd8bba1bea72",
+          "optional": false
+        },
+        {
+          "name": "dlssg_sm86/sr/nvngx_dlss.dll",
+          "in_archive": "dlssg_sm86/sr/nvngx_dlss.dll",
+          "sha256": "858ccff96360c3098db9264cd6f13d04a027e09b6ce7ad5bbc297570e824b4f2",
+          "optional": false
+        },
+        {
+          "name": "dlssg_sm86/sr/sr_kernels.dll",
+          "in_archive": "dlssg_sm86/sr/sr_kernels.dll",
+          "sha256": "da77fb2ee39137145545511b68a179c85942b32615ddc615dcc4807a9c48801c",
+          "optional": false
+        },
+        {
+          "name": "dlssg_sm86/rr/nvngx_dlssd.dll",
+          "in_archive": "dlssg_sm86/rr/nvngx_dlssd.dll",
+          "sha256": "8be37e0da7a04852a84e45315f7d231ca59a3c3c71f6b4ea9680e883966b3cbf",
+          "optional": false
+        },
+        {
+          "name": "dlssg_sm86/rr/rr_kernels.dll",
+          "in_archive": "dlssg_sm86/rr/rr_kernels.dll",
+          "sha256": "66450c1e516c8341323adb95eb4b872b8165ee6bec0edc0c7919368c94d4cc7a",
+          "optional": false
+        },
+        {
+          "name": "THIRD_PARTY_NOTICES.txt",
+          "in_archive": "THIRD_PARTY_NOTICES.txt",
+          "sha256": "4963071aad4988b4b2323a35eb36ae0fbb23faba3d50be03cf0d85313f5206b9",
+          "optional": false
+        }
+      ]
+    },
+    {
+      "id": "fsr",
+      "title": "AMD FidelityFX 2.4.0",
+      "detail": "FSR upscaling and universal 2× frame generation for any Direct3D 12 GPU.",
+      "folder": "fsr",
+      "group": "recommended",
+      "experimental": false,
+      "source": {
+        "kind": "files",
+        "base": "https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/raw/7539ae8b6568ad29ed78a753404351daf3b5cca7/Kits/FidelityFX/signedbin"
+      },
+      "members": [
+        {
+          "name": "amd_fidelityfx_loader_dx12.dll",
+          "in_archive": "",
+          "sha256": "e2191d3c0828be45eb8affd4e3ec0378f2293adc345b772a7170edcf3b021ecb",
+          "optional": false
+        },
+        {
+          "name": "amd_fidelityfx_upscaler_dx12.dll",
+          "in_archive": "",
+          "sha256": "aad4fccccb29084a655f9a4f9f613bd22c8c03fb4a0f8840148cc6543b4ccace",
+          "optional": false
+        },
+        {
+          "name": "amd_fidelityfx_framegeneration_dx12.dll",
+          "in_archive": "",
+          "sha256": "e6843252f58b0341a0d80f6a20bc0d840643ee95bc48c22cac08745344577bb6",
+          "optional": false
+        }
+      ]
+    },
+    {
+      "id": "xess",
+      "title": "Intel XeSS 3.0.2",
+      "detail": "XeSS Super Resolution and Frame Generation + XeLL (2× on NVIDIA/AMD, 2×–4× on Intel Arc).",
+      "folder": "xess",
+      "group": "recommended",
+      "experimental": false,
+      "source": {
+        "kind": "archive",
+        "url": "https://github.com/intel/xess/releases/download/v3.0.2/XeSS_SDK_3.0.2.zip",
+        "sha256": "88b8a373f30e33f3558a77a93e634f11b8132fc3047ea1a8edeead32b8471990"
+      },
+      "members": [
+        {
+          "name": "libxess.dll",
+          "in_archive": "bin/libxess.dll",
+          "sha256": "251659dd84a3e84de67c886a4186e01f3eca49b00641906fe38bb6b807e5d5b7",
+          "optional": false
+        },
+        {
+          "name": "libxess_fg.dll",
+          "in_archive": "bin/libxess_fg.dll",
+          "sha256": "ec5e0c65e075570c6ede72618bb666d0be0c2e10b2ea9762c0fe8cb8e375ab27",
+          "optional": false
+        },
+        {
+          "name": "libxell.dll",
+          "in_archive": "bin/libxell.dll",
+          "sha256": "d2030dcd694fda8f2ec7e044b13e6db8f0b56d4ba9113a5efad334e3f3ded8c7",
+          "optional": false
+        },
+        {
+          "name": "LICENSE.txt",
+          "in_archive": "LICENSE.txt",
+          "sha256": "784be42c39a4a4d03cf85d88e15e59d75828fca773ce45b8dbfffbd7eaf208df",
+          "optional": false
+        }
+      ]
+    },
+    {
+      "id": "streamline",
+      "title": "NVIDIA Streamline 2.14.16",
+      "detail": "Native DLSS frame generation and Reflex (RTX 40/50 native; RTX 20/30 with MFG-Unlocker).",
+      "folder": "streamline",
+      "group": "recommended",
+      "experimental": false,
+      "source": {
+        "kind": "archive",
+        "url": "https://github.com/NVIDIA-RTX/Streamline/releases/download/v2.14.16/streamline-sdk-v2.14.16.zip",
+        "sha256": "32041e51db0cab709a271b72a352281b690c2abbd669a827809401a5dd23956b"
+      },
+      "members": [
+        {
+          "name": "sl.interposer.dll",
+          "in_archive": "bin/x64/sl.interposer.dll",
+          "sha256": "b1d7395aebd7b9722841d64dcf7433680020b6a8e421f851c16d5ba0c2182edf",
+          "optional": false
+        },
+        {
+          "name": "sl.common.dll",
+          "in_archive": "bin/x64/sl.common.dll",
+          "sha256": "38eea3b4209afc455636ea372b5933d65fcc13becec6c84d101dcfc4d8648f75",
+          "optional": false
+        },
+        {
+          "name": "sl.dlss_g.dll",
+          "in_archive": "bin/x64/sl.dlss_g.dll",
+          "sha256": "3ed9538df724993bea8a050195a6a78b9c8c8a566d5b05ade477aab3c390e90f",
+          "optional": false
+        },
+        {
+          "name": "sl.reflex.dll",
+          "in_archive": "bin/x64/sl.reflex.dll",
+          "sha256": "443577e869352436ff7ec8f4d9c90418d3e95368436ce219261e0f4f07a38122",
+          "optional": false
+        },
+        {
+          "name": "sl.pcl.dll",
+          "in_archive": "bin/x64/sl.pcl.dll",
+          "sha256": "5698c38e722318681f215c9fe68e45b9bedd51378acc699d8eee26e961e57770",
+          "optional": false
+        },
+        {
+          "name": "nvngx_dlssg.dll",
+          "in_archive": "bin/x64/nvngx_dlssg.dll",
+          "sha256": "8d59d49b36410dd6b62fef2503a5871d347415bd85d943fa0848563a95dd50c7",
+          "optional": false
+        }
+      ]
+    },
+    {
+      "id": "mfg",
+      "title": "Universal MFG-Unlocker 1.8.2",
+      "detail": "Unlocks native Streamline DLSS Frame Generation (2×–4×) on GeForce RTX 20/30/40 series (dashdogy/MFG-Unlocker).",
+      "folder": "mfg",
+      "group": "recommended",
+      "experimental": false,
+      "source": {
+        "kind": "archive",
+        "url": "https://github.com/dashdogy/MFG-Unlocker/releases/download/v1.8.2/MFGUnlocker-v1.8.2.zip",
+        "sha256": "b8cd74e4aed75478e0a93e81e66c26fcb3e4ee22ea4533e3d95df4b2f16c1a35"
+      },
+      "members": [
+        {
+          "name": "MFGUnlocker.dll",
+          "in_archive": "MFGUnlocker.dll",
+          "sha256": "b61d7f8441a369b2b2c795b73ed4a17d2ca379ed26ab48f45bd31c50a442089a",
+          "optional": false
+        }
+      ]
+    },
+    {
+      "id": "optiscaler",
+      "title": "OptiScaler v10.0.1-pre1 (nightly-20261229)",
+      "detail": "Required bridge for dlssg-to-xefg Multi-Frame Generation (2×–6×) on GeForce RTX 20/30. Reuses the Intel XeSS runtime for libxess_fg.dll and libxell.dll.",
+      "folder": "optiscaler-runtime",
+      "group": "optional",
+      "experimental": false,
+      "source": {
+        "kind": "archive",
+        "url": "https://github.com/optiscaler/OptiScaler-nightly/releases/download/nightly-20261229/OptiScaler_v10.0.1-pre1_20261229_17fca3b9.7z",
+        "sha256": "b07906223ca32e9f596ad7f9c6fb774484904080483234e12a0069ca12ce36b2"
+      },
+      "members": [
+        {
+          "name": "OptiScaler.dll",
+          "in_archive": "OptiScaler.dll",
+          "sha256": "7cb8b416d6dc4fab92845f2ff236f496e4eaa6852d37d9e305c5958f9f107c69",
+          "optional": false
+        }
+      ]
+    },
+    {
+      "id": "dlssg-to-xefg",
+      "title": "dlssg-to-xefg build-34",
+      "detail": "Custom OptiScaler plugin translating DLSS Frame Generation to Intel XeSS Multi-Frame Generation (2×–6×) on RTX 20/30 (FakeMichau/dlssg-to-xefg).",
+      "folder": "dlssg-to-xefg",
+      "group": "optional",
+      "experimental": false,
+      "source": {
+        "kind": "archive",
+        "url": "https://github.com/FakeMichau/dlssg-to-xefg/releases/download/build-34/dlssg-to-xefg-34.zip",
+        "sha256": "b777b5dcd898cb4d4339a4b9632d9214aeb9ce06f891ec9255f4b93f909032b2"
+      },
+      "members": [
+        {
+          "name": "dlssg_to_xefg_intel_is_better.dll",
+          "in_archive": "custom/dlssg-to-xefg/dlssg/dlssg_to_xefg_intel_is_better.dll",
+          "sha256": "6080214269702289eb720ffd6dac12d44ab92cd82b3a901990826e87741dc474",
+          "optional": false
+        },
+        {
+          "name": "LICENSE",
+          "in_archive": "custom/dlssg-to-xefg/LICENSE",
+          "sha256": "230184f60bae2feaf244f10a8bac053c8ff33a183bcc365b4d8b876d2b7f4809",
+          "optional": false
+        }
+      ]
+    },
+    {
+      "id": "virage",
+      "title": "VIrage Benchmark 1.0.0 (headless)",
+      "detail": "Optional headless benchmark harness for automated frame-time and flight-route runs (VIrage-bench, GPL-3.0-or-later).",
+      "folder": "benchmark",
+      "group": "optional",
+      "experimental": false,
+      "source": {
+        "kind": "archive",
+        "url": "https://github.com/VIrage-bench/VIrage/releases/download/v1.0.0/virage-v1.0.0-headless-win-x64.zip",
+        "sha256": "6349c732b1658376436b6b7ad213a1a1cd4df438bfdd2c5229542698dcdf62a0"
+      },
+      "members": [
+        {
+          "name": "VIrage.asi",
+          "in_archive": "virage-v1.0.0-headless-win-x64/mods/VIrage.asi",
+          "sha256": "ea953503209a1b5439a56950408894ff0be76fbc5c580fc081c5ad9d2f63a5de",
+          "optional": false
+        },
+        {
+          "name": "VIrage.ini",
+          "in_archive": "virage-v1.0.0-headless-win-x64/mods/VIrage.ini",
+          "sha256": "70b32205be7cd9f186604aef0ec5001a4932542075fac8032e579d120fa5bafd",
+          "optional": false
+        },
+        {
+          "name": "routes/city_30s_smoke.flight",
+          "in_archive": "virage-v1.0.0-headless-win-x64/mods/routes/city_30s_smoke.flight",
+          "sha256": "0a3a569ce6c033fee7fdc938b4fc492ec44fbb6452ea429e578697fdc0446144",
+          "optional": false
+        },
+        {
+          "name": "routes/city_60s.flight",
+          "in_archive": "virage-v1.0.0-headless-win-x64/mods/routes/city_60s.flight",
+          "sha256": "56bf9d6b83588e68d36684f6568f7396e42b35069b304ebcf4ade03675946fbb",
+          "optional": false
+        },
+        {
+          "name": "routes/city_60s_camera.flight",
+          "in_archive": "virage-v1.0.0-headless-win-x64/mods/routes/city_60s_camera.flight",
+          "sha256": "5708de4a93ee5f671b8f7c61f3dbd3542f98de482ddda776e504e13e9857ac81",
+          "optional": false
+        },
+        {
+          "name": "routes/city_60s_reverse.flight",
+          "in_archive": "virage-v1.0.0-headless-win-x64/mods/routes/city_60s_reverse.flight",
+          "sha256": "57f74de33bc9e59b72c8c89f75bca0094092908f48b20b5dbb9cf4ff3c7bc825",
+          "optional": false
+        },
+        {
+          "name": "routes/city_brickell_50kmh_60s.flight",
+          "in_archive": "virage-v1.0.0-headless-win-x64/mods/routes/city_brickell_50kmh_60s.flight",
+          "sha256": "1879932d86826eb29dafc4885ddccafe11d7f471555af034e8636dfa0c9c81f8",
+          "optional": false
+        },
+        {
+          "name": "routes/night_fog_60s.flight",
+          "in_archive": "virage-v1.0.0-headless-win-x64/mods/routes/night_fog_60s.flight",
+          "sha256": "2716f2516b1d4d58278b041aae47e6b449e1fe1ec5846752ddc6c4465f74c720",
+          "optional": false
+        },
+        {
+          "name": "routes/static_gpu_30s.flight",
+          "in_archive": "virage-v1.0.0-headless-win-x64/mods/routes/static_gpu_30s.flight",
+          "sha256": "480e1ef9f956259be6baff56842b1c714cec2a702974262862554c2d85ae1298",
+          "optional": false
+        },
+        {
+          "name": "LICENSE",
+          "in_archive": "virage-v1.0.0-headless-win-x64/LICENSE",
+          "sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
+          "optional": false
+        }
+      ]
+    }
+  ]
+}
